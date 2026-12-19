@@ -28,7 +28,9 @@ int main(void){
  int lead[2]={0};
  assert(!pace(0x70000,500,0,1200,0,lead));
  assert(!held);
- elapsed=10;
+ elapsed=3;
+ assert(pace(0x70000,240,0,1200,0,lead) && lead[0]==12);
+ assert(pace(0x70000,241,0,1200,0,lead) && lead[0]==8); elapsed=10;
  assert(pace(0x70000,500,0,1200,0,lead)&&held==113&&brake_frames==6&&lead[0]==8);
  held=0;elapsed=11;
  assert(pace(0x70000,500,0,1200,0,lead)&&!held);

@@ -1387,8 +1387,8 @@ static const char *status(void){
     unsigned gain=banked>=initial_score?banked-initial_score:0;
     unsigned seconds=frames/50,rate=rate100(gain,frames);
     p=append(append(p,",[\"Strategy\",\""),strategy==SCOUT?"Scout":strategy==RAID?"Diso raid":strategy==CURIOUS?"Curious":strategy==FIXED?"Fixed":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B60 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B60 pursuit");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B61 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B61 pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Banked score\",\""),banked);

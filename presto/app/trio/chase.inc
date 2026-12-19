@@ -27,7 +27,9 @@ static bool pace(unsigned ship,int a,int b,int c,bool locked,int lead[2]){
     if(view[2]<=0)return false; // keep established head-on and crossing policy
     int cap=c/14+4;
     if(!locked)for(int i=0;i<2;i++){
-        int ahead=view[i]*2;
+        // Add one motion update of steering lead near centre only.
+        // The actual trigger still uses the present sight picture.
+        int ahead=view[i]*(off>c/5?2:3);
         lead[i]=ahead>cap?cap:ahead< -cap?-cap:ahead;
     }
     // Keep the trigger free when the real sight is close. Never alter
