@@ -12,7 +12,7 @@ One optional download serves BBC Master, Model B and Acorn A3000 on Pimoroni Pre
 
 This test build adds a fix for missed equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
 
-The BBC payloads are unchanged from R40.5 Splash. The package still reports `bbc-auto-20261215`. Identify this test build by its size of 840,956 bytes and SHA-256 `54229f2145f329f4cb164094a80d016b94b270d77153dc3c825ef291248f5db6`. Local emulator checks passed. Presto verification of the equipment change is pending.
+This checkpoint contains **B60** for local testing. The package is 845,896 bytes with SHA-256 `b320f1b210ef529523d753fa45075dbe2055724d8a3094a4330a633647af108b`. The BBC payloads are unchanged from R40.5 Splash. The shared version string remains `bbc-auto-20261215`. Use the hash to identify the exact download.
 
 Run the focused regression test from the repository root without a ROM or disc image.
 

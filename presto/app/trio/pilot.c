@@ -156,7 +156,7 @@ static int target(int here){
 // Project station waypoint into the ship basis. The initial offset takes
 // the Cobra around the planet before turning towards the orbital station.
 // Fast approach is latched on arrival, never changed during braking.
-static unsigned front;
+static unsigned front,ecm,energy;
 static bool quick,fast_approach=true,fast_final,short_course;
 static unsigned returns;
 static bool return_course(int here,int dest,unsigned fuel,unsigned distance){
@@ -182,11 +182,7 @@ static bool flight_basis(const int *m){
     return v[0]*(v[4]*v[8]-v[5]*v[7])+v[1]*(v[5]*v[6]-v[3]*v[8])+
            v[2]*(v[3]*v[7]-v[4]*v[6])>0;
 }
-static bool check_flight_basis(void){
-    int m[9];
-    for(int j=0;j<3;j++)for(int k=0;k<3;k++)m[j*3+k]=(int)get(0x6460c+j*4+k*16);
-    return !invalid&&flight_basis(m);
-}
+#include "basis.inc"
 // A torn station angle can span two VSYNC samples. Never steer using
 // an invalid sample. Allow three frames before declaring a persistent fault.
 static unsigned angle_wait;
@@ -196,7 +192,7 @@ static bool angle_ready(int angle){
     return false;
 }
 static bool retreat,approach_hit,retry_final;
-static unsigned aborts,last_damage;
+static unsigned aborts,last_damage,abort_base;
 static void abort_run(void){
     traffic_reset();
     retreat=true;rejoining=approach_hit=false;
@@ -246,6 +242,7 @@ static bool station_dodge(void){
     dodging=head_on=false;lane_side=0;delay_frames=0;rejoining=true;
     return false;
 }
+#include "alignment.inc"
 static void guide(void){
     int x=(int)get(0x646f4),y=(int)get(0x646f8),z=(int)get(0x646fc);
     if(invalid||x< -4000000||x>4000000||y< -4000000||y>4000000||z< -4000000||z>4000000){
@@ -284,9 +281,16 @@ static void guide(void){
     }
     // Aim short of the slot after yielding. Level out before switching to roll.
     if(turn==2 && rejoining){
-        if(mag(x)<100 && mag(y)<100 && (int)get(0x64634)>32500)rejoining=false;
+        if(aligned_rejoin(x,y,z)){
+#ifdef TRACE_ELITE_STORES
+            if((int)get(0x64634)<=32500)fprintf(stderr,"ALIGN %u %d %d %d %d\n",frames,x,y,z,get(0x64634));
+#endif
+            rejoining=false;
+        }
         else if(z>=254000 || approach_hit){abort_run();return;}
-        else dz=256000-z;
+        // Aim for the alignment checkpoint on repeated go-arounds.
+        // Entry still requires the same centring, angle and traffic checks.
+        else dz=((aborts-abort_base)>=2?254400:256000)-z;
     }
     if(turn==2&&!rejoining&&z>252000&&((get(0x646dc)==0&&get(0x646e0)==0)||z>257000)){
         int angle=(int)get(0x6475c);
@@ -307,15 +311,30 @@ static void guide(void){
         dx=dz/32+(mag(error)>50?2*error:0);
         dy=dz/32+(mag(y)>50?-2*y:0);
     }
-    int axis[3];
+    int axis[3],basis[9];
+    bool outside=false;
+    for(int i=0;i<9;i++){
+        int q=(int)get(0x6460c+(i/3)*4+(i%3)*16);
+        basis[i]=q;
+        if(q< -34000||q>34000)outside=true;
+    }
+    if(invalid || (outside && !navigation_basis(basis))){
+        if(wait_for_basis(basis)){
+            if(boost)boost(false);
+            return;
+        }
+#ifdef TRACE_ELITE_STORES
+        fprintf(stderr,"NAVFAIL %u turn=%u age=%u",frames,turn,age);
+        for(int i=0;i<9;i++)fprintf(stderr," %d",basis[i]);
+        fprintf(stderr,"\n");
+#endif
+        stop("Attitude unavailable");return;
+    }
+    nav_misses=0;
     for(int j=0;j<3;j++){
         int sum=0;
         for(int k=0;k<3;k++){
-            int q=(int)get(0x6460c+j*4+k*16);
-            if(invalid||q< -36044||q>36044||
-               ((q< -34000||q>34000)&&!check_flight_basis())){
-                stop("Attitude unavailable");return;
-            }
+            int q=basis[3*j+k];
             int delta=k==0?dx:k==1?dy:dz;
             sum+=turn==2?(int)(((int64_t)delta*q)>>8):(delta/256)*q;
         }
@@ -333,7 +352,7 @@ static void guide(void){
 }
 // Check the last attacker against its current target and health. Cached view coordinates can freeze when a
 // ship flies behind us. Project relative world coordinates into our axes.
-static unsigned score,ecm,energy;
+static unsigned score;
 static unsigned bank,fore,aft;
 static bool witch;
 static unsigned contact,shots;
@@ -364,6 +383,7 @@ static bool project_ship(unsigned p,int *view,struct Bearing *sample){
     return true;
 }
 static bool position(unsigned p,int *view){return project_ship(p,view,0);}
+static bool beam_trial(void);
 #include "pursuit.inc"
 #include "departure.inc"
 // Keep a verified attacker through turns, using live world coordinates.
@@ -533,15 +553,135 @@ static void lead_target(int *v,bool locked,int *pitch){
     previous_view[2]=c;tracking=contact;previous_frame=elapsed;
     if(c>0&&mag(v[0])+mag(v[1])<c/4)*pitch=220;
 }
+// Beam pilot, disengage after earning a point until threatened again.
+#define BEAM_TRIAL 1
+#ifdef BEAM_TRIAL
+static unsigned crowd,escape_until,evade_start;
+// B56C route experiment. Distances in ship coordinates, time in guest frames.
+static struct PursuitSample history53[12];
+
+static unsigned cursor53,route_count,near_count;
+static bool close_aim;
+static int costs[3],route_sign;
+static bool locked53(void){
+    unsigned node=get(0x5add4);
+    return contact && node>=0x6a000 && node<=0x7fff4 && !(node&3) && get(node+8)==contact;
+}
+#include "fraction.inc"
+static void forecast53(unsigned p,unsigned type,struct Bearing *s){
+    unsigned id=p|(type<<20);
+    struct PursuitSample *old=0;
+    for(int i=0;i<12;i++)if(history53[i].ship==id){old=history53+i;break;}
+    if(!old)old=&history53[cursor53++%12];
+    unsigned dt=elapsed-old->tick;
+    bool fresh=old->ship==id && dt==5;
+    int vel[3],axis[3];
+    for(int i=0;i<3;i++){
+        int diff=s->relative[i]-old->r[i];
+        if(mag(diff)>600)fresh=false;
+        vel[i]=diff/5;
+        old->r[i]=s->relative[i];
+        axis[i]=(int)get(p+68+i*16);
+        if(axis[i]<-34000 || axis[i]>34000)fresh=false;
+    }
+    old->tick=elapsed;old->ship=id;
+    if(!fresh || invalid)return;
+    near_count++;
+    bool danger=false;
+    for(int t=10;t<=20;t+=10){
+        for(int k=0;k<3;k++){
+            // Approximate displacement after pitching above or below course.
+            int step=(k-1)*(t==10?46:157),r2=0,along=0;
+            for(int i=0;i<3;i++){
+                int r=s->relative[i]+vel[i]*t-step*s->axes[1][i]/32768;
+                r2+=r*r;along-=r*axis[i];
+            }
+            along/=32768;
+            long long square=(long long)along*along;
+            int miss=square>=r2?0:r2-(int)square;
+            if(r2<350*350)costs[k]+=4000+(350*350-r2)/32;
+            // 18-degree outer cone, higher cost near the centre.
+            if(along<=0 || miss>r2/10)continue;
+            if(k==1)danger=true;
+            costs[k]+=(1024-(int)cone_fraction(miss,r2))*2048/(along+500);
+        }
+    }
+    if(danger)route_count++;
+}
+#include "fire.inc"
+static void observe_group(void){
+    if(age<6){
+        for(int i=0;i<12;i++)history53[i].ship=0;
+        crowd=escape_until=evade_start=0;
+    }
+    if(elapsed%5)return;
+    aimed=behind=steady=0;close_aim=false;costs[0]=costs[1]=costs[2]=0;route_count=near_count=0;
+    unsigned node=get(0x5adcc),first=0,n=0;
+    for(int i=0;i<32&&node&&!invalid;i++){
+        if(node<0x6a000||node>0x7fff4||(node&3))break;
+        unsigned p=get(node+8);node=get(node);
+        int v[3];struct Bearing sample;
+        if(!project_ship(p,v,&sample)||p==first)continue;
+        unsigned kind=get(p+108);
+        if(!kind||kind>=49||kind==44||kind==47||!get(p+116))continue;
+        if(mag(v[0])+mag(v[1])+mag(v[2])>7500)continue;
+        if(!first)first=p;
+        if(n<2)n++;
+        if(p==contact && v[2]>0 && mag(v[0])+mag(v[1])<v[2]/5+24)close_aim=true;
+        firing_risk(p,&sample,v[2]);forecast53(p,kind,&sample);
+    }
+    if(invalid || node){crowd=0;escape_until=elapsed;return;}
+#ifdef TRACE_ELITE_STORES
+    if(n>=2&&crowd<2)fprintf(stderr,"GROUP %u %u %u %u %u %u\n",frames,deaths,fore,aft,bank,score);
+#endif
+    crowd=n;
+}
+static bool retreating(void){return score>banked;}
+static bool beam_trial(void){
+    return master_flight && classic && front==5 && ecm && !energy && !witch && !turn;
+}
+#endif
+// With points at risk, return to navigation once fire lets up.
+static bool homeward(void){
+    return master_flight && classic && (front==13 || front==5) && ecm && energy &&
+           state==APPROACH && !turn && !witch && (age>=16000 || (score>banked && (score-banked>=2 || bank<80)));
+}
+// Keep the escape steering. Fire only through the game's live sight
+// at an armed ship confirmed to be attacking us. Never change throttle.
+static void counter_fire(void){
+    if(!beam_trial() || held || invalid)return;
+    unsigned node=get(0x5add4);
+    if(invalid || node<0x6a000 || node>0x7fff4 || (node&3))return;
+    unsigned p=get(node+8);
+    int v[3];
+    if(invalid || breaking_off() || !position(p,v) || v[2]<=0 || !get(p+116))return;
+    unsigned type=get(p+108);
+    if(!type || type>=49 || type==44 || type==47 || !(get(p+176)&255) || invalid)return;
+    unsigned wait=delay_frames;
+    tap(112,4,0);
+    delay_frames=wait;
+    if(held==112){
+        shots++;
+#ifdef TRACE_ELITE_STORES
+        fprintf(stderr,"COUNTER %u %u %u %d\n",elapsed,p,type,v[2]);
+#endif
+    }
+}
+#include "chase.inc"
 static bool defend(void){
 #ifdef WITCH_REPLAY
     if(!deaths)return legacy();
 #endif
     if(gear(0)==4)return pulse_defence();
+#ifdef BEAM_TRIAL
+    struct Bearing sample,*bearing=beam_trial()?&sample:0;
+#else
+    struct Bearing *bearing=0;
+#endif
     int v[3];
-    if(!contact||!position(contact,v)){
+    if(!contact||!project_ship(contact,v,bearing)){
         contact=get(0x695f4);
-        if(!position(contact,v))return false;
+        if(!project_ship(contact,v,bearing))return false;
     }
     int a=v[0],b=v[1],c=v[2];
     if(mag(a)+mag(b)+mag(c)<5)return false;
@@ -550,12 +690,20 @@ static bool defend(void){
     bool sustained=energy&&(front==5||front==13);
     unsigned node=get(0x5add4);
     bool locked=node>=0x6a000&&node<=0x7fff4&&!(node&3)&&get(node+8)==contact;
-    if(master_flight && !turn && !witch){
+    int lead[2]={0};
+    bool matched=pace(contact,a,b,c,locked,lead);
+    if(master_flight && !turn && !witch && !matched){
         int off=mag(a)+mag(b);
         combat_throttle(contact,(unsigned)a*a+(unsigned)b*b+(unsigned)c*c,c,off,locked);
     }
     int pitch=pitch_gain(sustained),roll=120;
     unsigned burst=burst_frames(sustained);
+#ifdef BEAM_TRIAL
+    if(bearing){
+        if(c>1200)pitch=165;
+        intercept_aim(&sample,contact,elapsed,locked,c,&a,&b);
+    }
+#endif
     if(!classic){
         predict(v,locked,&pitch,&roll,&burst);a=v[0];b=v[1];
     }else if((pursuit==LEAD||pursuit==LEAD1||pursuit==FOCUS)&&following()&&!witch){
@@ -568,13 +716,15 @@ static bool defend(void){
         if(held==112)release();
         hw->mouse(42,c>0?-50:24);delay_frames=3;return true;
     }
-    if(c>0 && (locked||mag(a)+mag(b)<c/fire_divisor()+23) && !held){
+    if(c>0 && (locked||mag(a)+mag(b)<(matched?c/48+9:c/fire_divisor()+23)) && !held){
         tap(112,burst,0);shots++;
     }
     // Avoid steering past a centred target while waiting for lock.
     if(locked||(following()&&c>0&&mag(a)+mag(b)<c/100+4)){
         delay_frames=1;return true;
     }
+    // Lasers fire on the present line of sight. Lead only the mouse.
+    if(matched){a+=lead[0];b+=lead[1];}
     if(mag(a)>mag(b)/6 && mag(a)>c/130){
         x=(a>0?-1:1)*(b<0?-1:1)*(mag(a)>mag(b)/2?60:mag(a)*roll/(mag(b)+1));
     }else if(c<1||mag(b)>c/150){
@@ -783,6 +933,10 @@ static bool scan_threats(bool acquire){
             int v[3];
             if(position(p,v)){
                 unsigned range=mag(v[0])+mag(v[1])+mag(v[2]);
+#ifdef BEAM_TRIAL
+                // Keep scanning for missiles even when a ship is outside the cone.
+                if(beam_trial() && (v[2]<=0 || mag(v[0])+mag(v[1])>v[2]))range=16000;
+#endif
                 if(range<nearest){nearest=range;best=p;}
             }
         }
@@ -815,6 +969,30 @@ static void hunt(unsigned dest,unsigned fuel){
     }
     if(held&&!release())return;
     tap(65,8,25);
+}
+// Budget for crossing the final corridor after a go-around. Capped
+// per approach, never renewed by further traffic. No extra combat time.
+// An outgoing ship can force a retreat on the same update that the
+// game docks us. Only accept that transition at the expected station.
+static bool arrived_during_retreat(unsigned here){
+    if(turn!=1 || !retreat || !braked || here!=arrived || aborts==abort_base || invalid)return false;
+    int x=(int)get(0x646f4),y=(int)get(0x646f8),z=(int)get(0x646fc);
+    return !invalid && x>=-500 && x<=500 && y>=-500 && y<=500 &&
+           z>=258000 && z<=262144 && jameson() && !invalid;
+}
+static bool final_grace(unsigned flight,int here){
+    if(state!=APPROACH || here!=arrived || invalid || !braked || !turn || turn>2)return false;
+    if(age>(abort_base!=aborts?54000u:41000u))return false;
+    if(!flight)return turn==2 || arrived_during_retreat(here);
+    int x=(int)get(0x646f4),y=(int)get(0x646f8),z=(int)get(0x646fc);
+    if(invalid || z>262144)return false;
+    if(age>52000)
+        return turn==2 && !retreat && !dodging && z>=252000 &&
+               x>=-500 && x<=500 && y>=-500 && y<=500;
+    if(abort_base!=aborts)
+        return x>=-12000 && x<=12000 && y>=-12000 && y<=12000 && z>=210000;
+    return turn==2 && !retreat && !rejoining && !dodging && !approach_hit &&
+           x>=-500 && x<=500 && y>=-500 && y<=500 && z>=252000;
 }
 static void fly(const struct machine_hook_io *io){
     if(held && (!release_in||!--release_in) && !release())return;
@@ -867,13 +1045,16 @@ static void fly(const struct machine_hook_io *io){
     }
     if(state==READY && !session && age<160)return;
     if(get(0x653a0)==6){
+#ifdef TRACE_ELITE_STORES
+        fprintf(stderr,"LOSS %u %u %u\n",frames,crowd,bank);
+#endif
         deaths++;witch=false;
         if(!autosave||(!hw->save_seq&&!resumed_pilot)||!saved_cash||retries>=12){stop("Game over");return;}
         release();retries++;saving_step=10;saving_ticks=0;delay_frames=short_reload()?110:230;return;
     }
     if(session!=21 || result==waiting){if(++unstable>60)stop("Session changed");return;}
     unstable=0;
-    if(age>40000 || (state<TRANSIT && age>1800)){stop("Action timeout");return;}
+    if((age>40000 && !final_grace(flight,here)) || (state<TRANSIT && age>1800)){stop("Action timeout");return;}
     // Check before the launch delay and held-key returns. Continue during
     // countdown, but never treat the destination or witchspace as an exit.
     if(departing && (state==HYPER || state==TRANSIT) && flight && here!=arrived){
@@ -899,16 +1080,48 @@ static void fly(const struct machine_hook_io *io){
         if(ignored && (fore<old_fore || aft<old_aft || bank<old_bank))ignored=0;
         conserving=bank<(conserving?42:24);
     }
+    if(state==APPROACH && flight && beam_trial() && !invalid){
+        observe_group();
+    }else crowd=escape_until=0;
+    bool proactive=energy && !homeward();
+#ifdef BEAM_TRIAL
+    proactive=proactive||(beam_trial()&&!retreating());
+#endif
     if((state==APPROACH||diverted)&&flight&&ecm&&(!held||held==112)&&!(elapsed%FIRST_PASS(5,4))&&
-       scan_threats(energy&&combat_window()&&!contact&&age>(intercept_ready()?35:FIRST_PASS(100,80)))&&elapsed-last_ecm>FIRST_PASS(50,40)){
+       scan_threats(proactive&&combat_window()&&!contact&&age>(intercept_ready()?35:FIRST_PASS(100,80)))&&elapsed-last_ecm>FIRST_PASS(50,40)){
         if(held&&!release())return;
         tap(41,8,2);last_ecm=elapsed;ecm_uses++;return;
     }
     // Keep collision prediction independent of weapon and retry count.
     if(master_flight && state==APPROACH && flight && !turn && !witch && !invalid &&
-       (contact||fore<26||aft<26||breaking_off()) && collision_turn())return;
+       (contact||fore<26||aft<26||breaking_off()) && collision_turn()){counter_fire();return;}
+    if(state==APPROACH && flight && beam_trial() && !invalid){
+        bool lock=locked53() || held==112 || close_aim;
+        if(lock)escape_until=elapsed;
+        if(!lock && crowd>=2 && near_count>=2 && route_count>=1 && aimed>=2 && steady &&
+           !(elapsed%5) && elapsed-evade_start>=125 && elapsed-last_damage<36 &&
+           (fore<18 || aft<18 || ((fore<26 || aft<26) && route_count>=2)) && !invalid){
+            int k=costs[0]<costs[2]?0:2;
+            // Commit only if the current route is dangerous and the alternate
+            // removes at least two thirds of the predicted exposure.
+            if(costs[1]>=1024 && costs[k]<550 && costs[k]*3<=costs[1]){
+                route_sign=k-1;evade_start=elapsed;escape_until=elapsed+9;
+#ifdef TRACE_ELITE_STORES
+                fprintf(stderr,"PREDICT %u %u %d %d %d\n",frames,route_count,costs[0],costs[1],costs[2]);
+#endif
+            }
+        }
+        if((int)(escape_until-elapsed)>0 && !invalid){
+            counter_fire();
+            if(boost)boost(false);
+            if((elapsed-evade_start)%3==0){
+                hw->mouse(0,route_sign*55);
+            }
+            return;
+        }
+    }
     // Keep aft defence on retries and on the inbound leg until braking.
-    if(allow_evasion && !invalid && rear_turn(rear_hit))return;
+    if(allow_evasion && !invalid && rear_turn(rear_hit)){counter_fire();return;}
     if(state==APPROACH && flight && turn==2 && !invalid){
         traffic();
         if(!invalid && station_dodge())return;
@@ -1015,17 +1228,21 @@ static void fly(const struct machine_hook_io *io){
             int x=(int)get(0x646f4);
             if(!invalid && (x || get(0x646f8))){
                 if(here==6&&fuel==2)returns++;
-                reset_pursuit();reset_break();fast_final=fast_approach||strategy==RAID;
+                nav_misses=0;match_ship=0;reset_pursuit();reset_break();fast_final=fast_approach||strategy==RAID;
                 short_course=front==13&&(quick||strategy==RAID)&&intercept_ready();
-                retreat=retry_final=approach_hit=rejoining=false;last_damage=elapsed;side=x>0;angle_wait=turn=braked=0;phase(APPROACH,settle_frames()+variation);
+                retreat=retry_final=approach_hit=rejoining=false;last_damage=elapsed;side=x>0;angle_wait=turn=braked=0;abort_base=aborts;phase(APPROACH,settle_frames()+variation);
             }
         }else if(age>2700)stop("Jump failed");
         else if(age>=950 && flight && dest==arrived && (fuel==70||(fuel==36&&dest==6)))tap(65,8,470);
         break;
     case APPROACH:
-        if(!flight&&turn==2){legs++;variation=0;phase(READY,65);break;}
+        if(!flight && (turn==2 || arrived_during_retreat(here))){legs++;variation=0;phase(READY,65);break;}
         if(!flight||here!=arrived){stop("Lost course");break;}
-        if(combat_window() && (contact||get(0x5a938)<24||get(0x5a934)<24) && defend()){if(boost)boost(false);break;}
+        if((beam_trial() && retreating() && (elapsed-last_damage>30 || bank<48)) ||
+           (homeward() && elapsed-last_damage>45 && held!=112)){
+            if(held==112)release();
+            contact=0;
+        }else if(combat_window() && (contact||get(0x5a938)<24||get(0x5a934)<24) && defend()){if(boost)boost(false);break;}
         contact=0;intercept_sample.ship=0;pass_ship=0;
         if(strategy==RAID&&front==13&&ecm&&energy&&here==4&&fuel==36&&cash>=1600&&
            !turn&&!held&&age>=1800&&bank>50){
@@ -1118,6 +1335,15 @@ static const char *status(void){
     p=number(append(p,"\"],[\"Traffic yields\",\""),yields);
     if(a3000_has_notes(hw))p=append(p,dock_tune==CAUTION?"\"],[\"Tune\",\"No Time for Caution":dock_tune==LIGHTS?"\"],[\"Tune\",\"Station Lights":"\"],[\"Tune\",\"Blue Danube");
     if(a3000_has_notes(hw))p=number(append(p,"\"],[\"Docking music %\",\""),music_volume);
+    if(nav_repairs || nav_rechecks || nav_peak){
+        p=number(append(p,"\"],[\"Attitude repairs / retries\",\""),nav_repairs);
+        p=number(append(p," / "),nav_rechecks);
+    }
+    if(nav_peak && nav_reason){
+        p=append(append(p,"\"],[\"Last rejection / turn / peak\",\""),nav_reason);
+        p=number(append(p," / "),nav_stage);
+        p=number(append(p," / "),nav_peak);
+    }
     if(aborts)p=number(append(p,"\"],[\"Docking aborts\",\""),aborts);
     if(exit_yields)p=number(append(p,"\"],[\"Departure yields\",\""),exit_yields);
     if(master_flight && front==4){
@@ -1161,8 +1387,8 @@ static const char *status(void){
     unsigned gain=banked>=initial_score?banked-initial_score:0;
     unsigned seconds=frames/50,rate=rate100(gain,frames);
     p=append(append(p,",[\"Strategy\",\""),strategy==SCOUT?"Scout":strategy==RAID?"Diso raid":strategy==CURIOUS?"Curious":strategy==FIXED?"Fixed":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B60 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B60 pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Banked score\",\""),banked);
