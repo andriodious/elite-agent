@@ -57,6 +57,7 @@ static void tap(unsigned k,unsigned frames,unsigned pause){
     }
     held=k;release_in=frames;delay_frames=frames+pause;
 }
+#include "preview.inc"
 static bool at(int x,int y){
     int dx=x-hw->x,dy=hw->y-y;
     if(!dx&&!dy)return true;
@@ -1086,7 +1087,20 @@ static void fly(const struct machine_hook_io *io){
         }
         unstable=0;
         elapsed++;
-        if(++age<DATA_FRAMES)return;
+        // Start the ten seconds only once Elite has drawn the page.
+        if(!age){
+            preview_ticks++;
+            if(preview_ticks%5)return;
+            if(data_heading()){preview_seen++;age=1;return;}
+            if(preview_ticks<150){
+                if(preview_ticks%50==0 && !held && get(0x654b8)==21 && !invalid){
+                    preview_retries++;request_page();
+                }
+                return;
+            }
+            // Cosmetic failure: skip the wait, still require the full F8 check.
+            preview_misses++;
+        }else if(age++<DATA_FRAMES)return;
         if(held){stop("Check system data");return;}
         phase(LAUNCH,0);tap(8,5,23);return;
     }
@@ -1295,7 +1309,7 @@ static void fly(const struct machine_hook_io *io){
         if(!recent_destination(dest)){
             preview_dest=dest;
             phase(DATA_VIEW,0);
-            tap(7,5,0);
+            preview_ticks=preview_tries=0;request_page();
             break;
         }
         phase(LAUNCH,0);tap(8,5,23);break;
@@ -1509,13 +1523,16 @@ static const char *status(void){
     if(active_role!=requested_role)
         p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
     p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Least recent":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B68.4 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B68.4 pursuit");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B68.5 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B68.5 pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
+    p=number(append(p,"\"],[\"Pages seen / retries / missed\",\""),preview_seen);
+    p=number(append(p," / "),preview_retries);
+    p=number(append(p," / "),preview_misses);
     if(state==DATA_VIEW){
         p=append(append(p,"\"],[\"Planned destination\",\""),systems[preview_dest].name);
-        p=number(append(p,"\"],[\"System data seconds left\",\""),age<DATA_FRAMES?(DATA_FRAMES-age+49)/50:0);
+        if(age)p=number(append(p,"\"],[\"System data seconds left\",\""),age<DATA_FRAMES?(DATA_FRAMES-age+49)/50:0);
     }
     p=visit_fields(p);
     p=number(append(p,"\"],[\"Banked score\",\""),banked);
