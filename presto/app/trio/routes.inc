@@ -27,7 +27,12 @@ static unsigned rate100(unsigned points,unsigned ticks){
     return rate+(rem>=ticks-ticks/2);
 }
 static unsigned expected(struct Route *r){
-    // Give the short historical sample 10 minutes' weight.
+    // B61.2, 12 matched four-leg patrols per endpoint. Give the
+    // measured return 30 minutes' weight to limit lucky first trips.
+    if(master_flight && strategy==EFFICIENT && r->id!=6){
+        unsigned rate=r->id==1?1440:r->id==7?1259:1119;
+        return (rate*1800u+r->points*360000u)/(1800u+r->seconds);
+    }
     return (r->prior*600u+r->points*360000u)/(600u+r->seconds);
 }
 static int choose(void){
@@ -53,6 +58,11 @@ static void bank_return(int here,unsigned points){
     for(unsigned i=0;i<NROUTES;i++)if(routes[i].id==route){
         struct Route *r=routes+i;
         r->visits++;
+        // Fade older observations once the route has an hour of data.
+        if(master_flight && strategy==EFFICIENT && r->seconds>=3600){
+            r->points=(r->points+1)/2;
+            r->seconds/=2;
+        }
         if(points>=round_score&&points<=9800)r->points+=points-round_score;
         r->seconds+=(frames-round_start)/50;
     }

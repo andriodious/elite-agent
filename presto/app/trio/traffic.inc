@@ -16,7 +16,11 @@ static void rear_sample(unsigned ship,unsigned kind,unsigned gap,int x,int px,un
     }
     rear_ship=ship;rear_kind=kind;rear_gap=gap;rear_tick=now;
 }
+// A nearer inbound hull must not hide a departing one. Sample the
+// outermost clear centreline contact separately from the nearest leader.
+static unsigned outer_ship,outer_z,outer_kind,outer_time;
 static void traffic_reset(void){
+    outer_ship=0;
     head_on=dodging=dodge_fast=false;
     rear_ship=lane_ship=lane_until=lane_tick=0;lane_side=0;
 }
@@ -43,6 +47,8 @@ static void traffic(void){
     unsigned rear=0,gap=2200,rear_type=0;
     int rear_x=0;
     int near_z=65536,near_x=0;
+    unsigned outer=0,kind2=0;
+    int far_z=pz,far_x=0;
     for(unsigned i=0;i<32&&node;i++){
         if(node<0x6a000||node>0x7fff4||(node&3)||invalid)break;
         unsigned p=get(node+8);
@@ -51,18 +57,36 @@ static void traffic(void){
         unsigned type=get(p+108);
         if(!type||type>=54)continue;
         int z=(int)get(p+104);
-        if(z>=near_z || z>pz+5000 || z<pz-2200)continue;
+        if(z>=65536 || z>pz+5000 || z<pz-2200)continue;
         if(z<=pz && (!master_flight || type>=49))continue;
         int x=(int)get(p+72),y=(int)get(p+88);
-        if(x< -400||x>400||y< -400||y>400||mag(x-px)>500||mag(y-py)>500)continue;
+        // Include crossing traffic during the offset-to-centre transition.
+        if(master_flight && pz<60000 && z>pz && z-pz<500 && type<49){
+            if(x< -1550||x>1550||y< -1550||y>1550||mag(x-px)>1000||mag(y-py)>1000)continue;
+        }else if(x< -400||x>400||y< -400||y>400||mag(x-px)>500||mag(y-py)>500)continue;
         if(z<=pz){
             if((unsigned)(pz-z)<gap){rear=p;gap=pz-z;rear_x=x;rear_type=type;}
             continue;
         }
+        if(master_flight && type<49 && z>far_z && z<=64746 && z-pz<=2400 &&
+           mag(x)<=220 && mag(y)<=220){
+            outer=p;far_z=z;far_x=x;kind2=type;
+        }
+        if(z>=near_z)continue;
         nearest=p;near_z=z;near_x=x;kind=type;
     }
     if(invalid)return;
     // Give a head-on approach priority. Do not reverse an established yield.
     if(master_flight)rear_sample(nearest?0:rear,rear_type,gap,rear_x,px,elapsed);
-    traffic_sample(nearest,kind,near_z,near_x,px,elapsed);
+    bool closing=outer && outer!=nearest && outer_ship==outer && outer_kind==kind2 &&
+       elapsed-outer_time<=10 && far_z<(int)outer_z && outer_z-far_z<=512 && pz<64100;
+    outer_ship=outer;outer_kind=kind2;outer_z=far_z;outer_time=elapsed;
+    if(closing){
+        if(!lane_side){lane_side=px<far_x?-1:1;yields++;}
+        head_on=true;lane_until=elapsed+18;
+        lane_ship=outer;lane_z=far_z;lane_kind=kind2;lane_tick=elapsed;
+#ifdef TRACE_ELITE_STORES
+        fprintf(stderr,"OUTBOUND %u %u %u %d %d\n",elapsed,nearest,outer,pz,far_z);
+#endif
+    }else traffic_sample(nearest,kind,near_z,near_x,px,elapsed);
 }

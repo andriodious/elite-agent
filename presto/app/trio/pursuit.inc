@@ -222,7 +222,7 @@ static bool rear_pressure(unsigned f,unsigned a,unsigned energy_before){
                    (exposed && hit_count && elapsed-previous_hit<=36);
     first_hit=previous_hit;previous_hit=elapsed;
     if(hit_count<2)hit_count++;
-    return sustained && aft<=12;
+    return sustained && aft<=(energy && front==13 && !turn?18:12);
 }
 // Navigation can still be waiting for a jump or waypoint update. Clear
 // only an idle wait. Leave the button release timer and throttle alone.

@@ -12,7 +12,7 @@ parser.add_argument("package", type=Path)
 parser.add_argument("--source-rebuild", action="store_true")
 args = parser.parse_args()
 data = args.package.read_bytes()
-expected = '2d0262fa847e8b6f5fb7fd3da83f033e857cff05aa49fed476a42859eaaf751e'
+expected = '3c227ac5ba60c75736e5f17daf9bc5d7bc0e0d67d38e0f6709da30a06e25cd87'
 for offset, machine, end in ((0, 0x105, len(data)), (4096, 3, 421888),
                              (421888, 1, 0xb7000), (0xb7000, 5, len(data))):
     size, crc = struct.unpack_from('<II', data, offset + 60)
@@ -23,7 +23,7 @@ for offset, machine, end in ((0, 0x105, len(data)), (4096, 3, 421888),
         sys.exit(f'Unexpected header at {offset:#x}')
     if zlib.crc32(child[:64] + bytes(4) + child[68:]) != crc:
         sys.exit(f'CRC mismatch at {offset:#x}')
-if len(data) != 845900 or hashlib.sha256(data[0xb7000:]).hexdigest() != '855bc43727d0b462dd936ea747c7591d7fc91a5223e720bc5690f776107e806c':
+if len(data) != 845640 or hashlib.sha256(data[0xb7000:]).hexdigest() != 'ce2892fe57ab97809b8d8d2cd13a5735ee561ca3204e7d622608eb52324106b6':
     sys.exit('Unexpected length or A3000 payload')
 print('Package SHA-256', hashlib.sha256(data).hexdigest())
 if not args.source_rebuild and hashlib.sha256(data).hexdigest() != expected:

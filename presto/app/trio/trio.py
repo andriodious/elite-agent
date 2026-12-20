@@ -22,7 +22,7 @@ def check(d,m):
 check(bbc,0x103)
 arc=Path('out/arc-child.bin').read_bytes()
 check(arc,5)
-if hashlib.sha256(arc).hexdigest() != "855bc43727d0b462dd936ea747c7591d7fc91a5223e720bc5690f776107e806c":
+if hashlib.sha256(arc).hexdigest() != "ce2892fe57ab97809b8d8d2cd13a5735ee561ca3204e7d622608eb52324106b6":
     sys.exit("Unexpected checkpoint A3000 child")
 for start, end, machine in [(4096, 421888, 3), (421888, len(bbc), 1)]:
     n, = struct.unpack_from('<I', bbc, start + 60)

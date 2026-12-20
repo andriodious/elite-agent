@@ -4,10 +4,10 @@
 #define HOLD 420
 #endif
 #include "elite.c"
-enum Phase {IDLE,TITLE,READY,MARKET,SELL,EQUIP,FUEL,UPGRADE,BUY,CHART,VERIFY,LAUNCH,
+enum Phase {IDLE,TITLE,READY,MARKET,SELL,EQUIP,FUEL,UPGRADE,BUY,CHART,VERIFY,DATA_VIEW,LAUNCH,
             HYPER,RETURN_CHART,RETURN_CHECK,TRANSIT,APPROACH,HALT};
 static const char *const task[]={"Waiting","Countdown","Starting","Market","Selling",
- "Equipment","Refuelling","Upgrading","Buying","Chart","Checking course","Launching","Hyperspace",
+ "Equipment","Refuelling","Upgrading","Buying","Chart","Checking course","System data","Launching","Hyperspace",
  "Plotting return","Checking return","In transit","Approach","Stopped"};
 static const Arc *hw;
 static void (*boost)(bool);
@@ -24,7 +24,7 @@ static bool manual,invalid,resumed_pilot;
 static const char *reason;
 // Fixed field text, validated monitor JSON (320 bytes), bounded system names
 // and at most ten decimal digits per counter. Stress tested by guard_tests.
-static char report[3072];
+static char report[3456];
 static unsigned get(unsigned addr){
     unsigned v=0;
     if(!word(hw,addr,&v))invalid=true;
@@ -143,19 +143,21 @@ static int system_id(unsigned p){
 // Patrol between Riedquat and one of the three tested destinations.
 // Fall back to trading before the fuel reserve runs out.
 #include "routes.inc"
+#include "visits.inc"
+#include "personality.inc"
 static bool trading;
 static int target(int here){
     if(here==3)return 1;
-    if(here==4)return get(0x6534c)<1600?1:route?route:choose();
+    if(here==4)return get(0x6534c)<1600?1:route?route:patrol_choice();
     if(here==5||here==6||here==7)return 4;
     if(here==2)return 1;
-    if(gear(0)==13)return trading?2:4;
+    if(gear(0)==13)return trading||active_role==TRADER?2:4;
     if(gear(0)==5&&gear(13)&&gear(8)&&get(0x6534c)>=57100)return 3;
     return 2;
 }
 // Project station waypoint into the ship basis. The initial offset takes
 // the Cobra around the planet before turning towards the orbital station.
-// Fast approach is latched on arrival, never changed during braking.
+// Docking Mode: Fast approach is latched on arrival, never changed during braking.
 static unsigned front,ecm,energy;
 static bool quick,fast_approach=true,fast_final,short_course;
 static unsigned returns;
@@ -209,7 +211,7 @@ static bool station_dodge(void){
         int up=0;
         for(unsigned i=0;i<2;i++){
             int a=(int)get(0x69560+76+4*i),b=(int)get(lane_ship+72+16*i);
-            if(invalid || a< -34000 || a>34000 || b< -500 || b>500)return false;
+            if(invalid || a< -34000 || a>34000 || b< -1550 || b>1550)return false;
             up+=a*(b-(i?y:x));
         }
         dodge_pitch=up>0?-60:60;
@@ -220,7 +222,7 @@ static bool station_dodge(void){
     if(!dodge_hold && dt<110 && x*x+y*y<500*500){
         int forward=(int)get(0x69560+100);
         if(!invalid && forward>3500 && !(dt%3))hw->mouse(0,dodge_pitch);
-        if(!held && !dodge_fast && dt>=14 && forward<22000 && !invalid){
+        if(!held && !dodge_fast && dt>=8 && forward<30000 && !invalid){
             tap(114,16,0);
             if(held==114)dodge_fast=true;
         }
@@ -243,6 +245,7 @@ static bool station_dodge(void){
     return false;
 }
 #include "alignment.inc"
+#include "follow.inc"
 static void guide(void){
     int x=(int)get(0x646f4),y=(int)get(0x646f8),z=(int)get(0x646fc);
     if(invalid||x< -4000000||x>4000000||y< -4000000||y>4000000||z< -4000000||z>4000000){
@@ -267,6 +270,29 @@ static void guide(void){
     }
     // Brake twice. Accelerate only on the aligned inbound run. Leave
     // the final 13,144 units for slowing down and matching station roll.
+    // This ADF dispatches possible station launches at flight tick 499 mod 500.
+    // At minimum speed Jameson advances about 3.75 ship units per tick.
+    // Cross before that opportunity only when already centred and clear.
+    if(turn==2 && master_flight && fast_final && braked==3 && !rejoining && !lane_side &&
+       !lane_ship && !rear_ship && !approach_hit && z>=251200 && z<257600 &&
+       mag(x)<360 && mag(y)<360 && (int)get(0x64634)>32600 && !invalid){
+        unsigned until=499-get(0x5a904)%500;
+        int projected=z/4+15*until/4;
+        // For late clearance allow ten ticks for acceleration, then
+        // require enough time to cross the threshold before dispatch.
+        bool late=z>=254400;
+        unsigned needed=late?10+(64800-z/4)/11:140;
+        if(!invalid && until>=needed && projected>=63600 && projected<=65050){
+            tap(114,late?22:12,0);
+            if(held==114){
+                braked=4;
+#ifdef TRACE_ELITE_STORES
+                fprintf(stderr,"CROSS %u %d %u %d\n",frames,z/4,until,projected);
+#endif
+            }
+            return;
+        }
+    }
     if(turn==2&&z>262144){stop("Missed entrance");return;}
     if(turn==2 && fast_final && braked==1 && z>225000 && z<240000 &&
        !lane_side && !lane_ship && !rear_ship && mag(x)<2400 && mag(y)<2400 &&
@@ -290,7 +316,10 @@ static void guide(void){
         else if(z>=254000 || approach_hit){abort_run();return;}
         // Aim for the alignment checkpoint on repeated go-arounds.
         // Entry still requires the same centring, angle and traffic checks.
-        else dz=((aborts-abort_base)>=2?254400:256000)-z;
+        else {
+            unsigned retries=aborts-abort_base;
+            dz=(retries>=3?254100:retries>=2?254400:256000)-z;
+        }
     }
     if(turn==2&&!rejoining&&z>252000&&((get(0x646dc)==0&&get(0x646e0)==0)||z>257000)){
         int angle=(int)get(0x6475c);
@@ -385,6 +414,7 @@ static bool project_ship(unsigned p,int *view,struct Bearing *sample){
 static bool position(unsigned p,int *view){return project_ship(p,view,0);}
 static bool beam_trial(void);
 #include "pursuit.inc"
+#include "flip.inc"
 #include "departure.inc"
 // Keep a verified attacker through turns, using live world coordinates.
 // Fire and relative throttle use the buttons. Steering uses independent
@@ -641,10 +671,11 @@ static bool beam_trial(void){
     return master_flight && classic && front==5 && ecm && !energy && !witch && !turn;
 }
 #endif
-// With points at risk, return to navigation once fire lets up.
+// Allow a military patrol to continue up to six unbanked points while
+// energy is strong. Keep the existing low-shield and age cutoffs.
 static bool homeward(void){
     return master_flight && classic && (front==13 || front==5) && ecm && energy &&
-           state==APPROACH && !turn && !witch && (age>=16000 || (score>banked && (score-banked>=2 || bank<80)));
+           state==APPROACH && !turn && !witch && (age>=16000 || (defensive_role() && score>banked) || (score>banked && (score-banked >= (front==13 && bank>=88 ? (active_role==MERCENARY ? 8u : 6u) : 2u) || bank<80 || (front==13 && (aft<10 || fore<10)))));
 }
 // Keep the escape steering. Fire only through the game's live sight
 // at an armed ship confirmed to be attacking us. Never change throttle.
@@ -692,7 +723,15 @@ static bool defend(void){
     bool locked=node>=0x6a000&&node<=0x7fff4&&!(node&3)&&get(node+8)==contact;
     int lead[2]={0};
     bool matched=pace(contact,a,b,c,locked,lead);
-    if(master_flight && !turn && !witch && !matched){
+#ifdef TRACE_ELITE_STORES
+    if(!invalid && (!turn || inbound_fight()) && !witch && c>0 && c<5500){
+        bool saved=invalid;
+        fprintf(stderr,"AIM %u %u %d %d %d %d %d %d %u %u %u %u %u %u\n",frames,contact,a,b,c,locked,lead[0],lead[1],held,brake_frames,get(0x69578),get(0x69560+72),get(0x69560+88),get(0x69560+104));
+        fprintf(stderr,"SHIP %u %u %u %u %d %d %d %d %d %d %u %u %u\n",frames,contact,get(contact+108),get(contact+24),(int)get(contact+68),(int)get(contact+84),(int)get(contact+100),(int)get(contact),(int)get(contact+4),(int)get(contact+8),get(contact+116),get(contact+176),get(contact+56));
+        invalid=saved;
+    }
+#endif
+    if(master_flight && (!turn || inbound_fight()) && !witch && !matched){
         int off=mag(a)+mag(b);
         combat_throttle(contact,(unsigned)a*a+(unsigned)b*b+(unsigned)c*c,c,off,locked);
     }
@@ -716,15 +755,27 @@ static bool defend(void){
         if(held==112)release();
         hw->mouse(42,c>0?-50:24);delay_frames=3;return true;
     }
-    if(c>0 && (locked||mag(a)+mag(b)<(matched?c/48+9:c/fire_divisor()+23)) && !held){
+    bool selective=master_flight && classic && sustained && !turn && !witch && c>750;
+    int gate=matched?c/48+9:c/fire_divisor()+23;
+    if(selective && gate>c/32+14)gate=c/32+14;
+    // At long range only fire with the game's current sight confirmation.
+    if(master_flight && classic && front==13 && ecm && energy && !witch &&
+       (!turn || inbound_fight()) && c>=4000)gate=0;
+    if(c>0 && (locked||mag(a)+mag(b)<gate) && !held){
         tap(112,burst,0);shots++;
+#ifdef TRACE_ELITE_STORES
+        fprintf(stderr,"TRIGGER %u %u %u %d %d %d %d %u\n",frames,shots,contact,c,mag(a)+mag(b),locked,matched,burst);
+#endif
     }
     // Avoid steering past a centred target while waiting for lock.
     if(locked||(following()&&c>0&&mag(a)+mag(b)<c/100+4)){
         delay_frames=1;return true;
     }
     // Lasers fire on the present line of sight. Lead only the mouse.
-    if(matched){a+=lead[0];b+=lead[1];}
+    if(matched){
+        if(c<1700 && a*lead[0]+b*lead[1]>0)pitch=150;
+        a+=lead[0];b+=lead[1];
+    }
     if(mag(a)>mag(b)/6 && mag(a)>c/130){
         x=(a>0?-1:1)*(b<0?-1:1)*(mag(a)>mag(b)/2?60:mag(a)*roll/(mag(b)+1));
     }else if(c<1||mag(b)>c/150){
@@ -937,6 +988,11 @@ static bool scan_threats(bool acquire){
                 // Keep scanning for missiles even when a ship is outside the cone.
                 if(beam_trial() && (v[2]<=0 || mag(v[0])+mag(v[1])>v[2]))range=16000;
 #endif
+                // Prefer a short firing solution when acquiring a new contact.
+                if(master_flight && classic && front==13 && ecm && energy && !turn && !witch && range<10000){
+                    if(v[2]<0)range+=1400;
+                    else if(mag(v[0])+mag(v[1])<v[2]/3)range=range*2/3;
+                }
                 if(range<nearest){nearest=range;best=p;}
             }
         }
@@ -1006,8 +1062,10 @@ static void fly(const struct machine_hook_io *io){
         if(before>=10)recover_tick();else save_tick();
         // Drag timing follows guest frames and the observed desktop pointer.
         // Both Return and mouse release end turbo until the SD commit is acknowledged.
-        if(auto_turbo && boost && !invalid && !manual && before<10 &&
-           ((saving_step>=1 && saving_step<=6) ||
+        // Step 10 also waits for Game Over to finish. Only the cold load
+        // may accelerate this step. Step 11 starts when we request the Filer.
+        if(auto_turbo && boost && !invalid && !manual &&
+           (((saving_step>=11 || (saving_step==10 && loading_jameson)) && saving_step<=15) || (saving_step>=1 && saving_step<=6) ||
             ((saving_step==8 || saving_step==9) && hw->save_seq!=sequence)))
             boost(true);
         return;
@@ -1018,6 +1076,20 @@ static void fly(const struct machine_hook_io *io){
         return;
     }
     invalid=false;
+    // F7 reuses live instrument fields. Only monitor the screen during
+    // the docked preview, then verify the full course again from F8.
+    if(state==DATA_VIEW){
+        unsigned screen=get(0x65910);
+        if(invalid || (screen!=0 && screen!=4)){
+            if(screen==10 || ++unstable>60)stop("Check system data");
+            return;
+        }
+        unstable=0;
+        elapsed++;
+        if(++age<DATA_FRAMES)return;
+        if(held){stop("Check system data");return;}
+        phase(LAUNCH,0);tap(8,5,23);return;
+    }
     unsigned session=get(0x654b8),flight=get(0x65910),cash=get(0x6534c),fuel=get(0x65394);
     int here=system_id(0x65258),dest=system_id(0x6524c);
     if(invalid||!here||fuel>70||(flight!=0&&flight!=10)){
@@ -1036,6 +1108,9 @@ static void fly(const struct machine_hook_io *io){
     }
     age++;elapsed++;
     if(state==TITLE){
+        // Only accelerate the initial title wait for a verified commander disc.
+        if(auto_turbo && boost && hw->disc_crc!=0x156d7bd6 && hw->disc_crc==launch_disc &&
+           hw->jameson_file && hw->writable && !flight && !session)boost(true);
         if(session==21){stop("Use Start when docked");return;}
         if(age>=HOLD && hw->disc_crc!=0x156d7bd6){
             loading_jameson=true;saving_step=10;saving_ticks=delay_frames=0;return;
@@ -1049,6 +1124,8 @@ static void fly(const struct machine_hook_io *io){
         fprintf(stderr,"LOSS %u %u %u\n",frames,crowd,bank);
 #endif
         deaths++;witch=false;
+        if(boost)boost(false);
+        if(a3000_has_audio_mute(hw))hw->audio_mute_ms(0);
         if(!autosave||(!hw->save_seq&&!resumed_pilot)||!saved_cash||retries>=12){stop("Game over");return;}
         release();retries++;saving_step=10;saving_ticks=0;delay_frames=short_reload()?110:230;return;
     }
@@ -1075,7 +1152,13 @@ static void fly(const struct machine_hook_io *io){
             last_damage=elapsed;
             if(turn==2 && (lane_side || dodging || rejoining || retry_final))approach_hit=true;
         }
+        bool aft_damage=allow_evasion && rear_seen && old_fore<=fore &&
+            ((old_aft>aft && old_aft-aft<=12) || (!aft && fore && old_bank>bank && old_bank-bank<=12));
+#ifdef TRACE_ELITE_STORES
+        if(aft_damage)fprintf(stderr,"AFT %u %u %u %u %u %u %u\n",frames,old_aft,aft,bank,turn,held,contact);
+#endif
         if(allow_evasion)rear_hit=rear_pressure(old_fore,old_aft,old_bank);
+        if(aft_damage && (!turn || (turn==1 && !braked)))tail_pending=elapsed;
         // Re-engage if fresh damage makes the abandoned target relevant again.
         if(ignored && (fore<old_fore || aft<old_aft || bank<old_bank))ignored=0;
         conserving=bank<(conserving?42:24);
@@ -1083,17 +1166,17 @@ static void fly(const struct machine_hook_io *io){
     if(state==APPROACH && flight && beam_trial() && !invalid){
         observe_group();
     }else crowd=escape_until=0;
-    bool proactive=energy && !homeward();
+    bool proactive=energy && !defensive_role() && !homeward();
 #ifdef BEAM_TRIAL
     proactive=proactive||(beam_trial()&&!retreating());
 #endif
     if((state==APPROACH||diverted)&&flight&&ecm&&(!held||held==112)&&!(elapsed%FIRST_PASS(5,4))&&
-       scan_threats(proactive&&combat_window()&&!contact&&age>(intercept_ready()?35:FIRST_PASS(100,80)))&&elapsed-last_ecm>FIRST_PASS(50,40)){
+       scan_threats(proactive&&combat_window()&&!contact&&age>((intercept_ready() || (active_role==MERCENARY && front==13 && bank>=88))?35:FIRST_PASS(100,80)))&&elapsed-last_ecm>FIRST_PASS(50,40)){
         if(held&&!release())return;
         tap(41,8,2);last_ecm=elapsed;ecm_uses++;return;
     }
     // Keep collision prediction independent of weapon and retry count.
-    if(master_flight && state==APPROACH && flight && !turn && !witch && !invalid &&
+    if(master_flight && state==APPROACH && flight && (!turn || inbound_fight()) && !witch && !invalid &&
        (contact||fore<26||aft<26||breaking_off()) && collision_turn()){counter_fire();return;}
     if(state==APPROACH && flight && beam_trial() && !invalid){
         bool lock=locked53() || held==112 || close_aim;
@@ -1121,10 +1204,15 @@ static void fly(const struct machine_hook_io *io){
         }
     }
     // Keep aft defence on retries and on the inbound leg until braking.
+    if(allow_evasion && !invalid && reverse_turn(tail_pending && elapsed-tail_pending<=12))return;
     if(allow_evasion && !invalid && rear_turn(rear_hit)){counter_fire();return;}
+#ifdef TRACE_ELITE_STORES
+    if(rear_hit)fprintf(stderr,"REAR %u %u %u\n",frames,rear_count,contact);
+#endif
     if(state==APPROACH && flight && turn==2 && !invalid){
         traffic();
         if(!invalid && station_dodge())return;
+        if(!invalid && follow_lane())return;
         if(!invalid && approach_hit && !held && (int)get(0x646fc)<256000 && !invalid){
             abort_run();return;
         }
@@ -1137,11 +1225,12 @@ static void fly(const struct machine_hook_io *io){
     if(delay_frames){delay_frames--;return;}
     if(diverted){hunt(dest,fuel);return;}
     bool steering=state==APPROACH && (front==4 ?
-        contact && tracking_pulse() && held>=112 : held==112 || (contact && brake_frames && held==113));
+        contact && tracking_pulse() && held>=112 : held==112 || ((contact && brake_frames && held==113) || (contact && !turn && !witch && master_flight && classic && front==13 && energy && ecm && held==114)));
     if(held && !steering)return;
     if(state>=READY && state<=LAUNCH && flight){stop("Unexpected launch");return;}
     unsigned cargo=get(0x6539c),food=get(0x65350),computers=get(0x6536c);
     if(invalid||cargo>20||food>20||computers>20){stop("Cargo unavailable");return;}
+    if(state==BUY && !flight && !cargo && fuel==70 && !selected && !saving_step)apply_role();
     if(state==BUY && !cargo && fuel==70 && !selected && jameson() && plan_upgrade(cash,here))return;
     if(state==BUY && autosave && legs>last_save && !cargo && fuel==70){
         if(!hw->writable||!jameson()){stop("Check commander");return;}
@@ -1191,13 +1280,30 @@ static void fly(const struct machine_hook_io *io){
         }
         break;}
     case VERIFY:
-        if(dest!=target(here)||get(0x65288)>fuel||invalid){stop("Check destination");break;}
-        if(here==4&&!route&&front==13&&strategy!=RAID){
+        if(flight || dest!=target(here) || get(0x65288)>fuel || invalid){
+            // A selection can span several guest frames. Never accept a mismatch.
+            if(age<78)break;
+            stop("Check chart selection");break;
+        }
+        if(here==4&&!route&&front==13&&strategy!=RAID&&active_role==CLASSIC){
             route=dest;round_start=frames;round_score=score;
         }
         select_tactic(dest,score,retries!=0);
-        arrived=dest;phase(LAUNCH,0);tap(8,5,23);break;
+        arrived=dest;
+        // The chart has selected a reachable destination. Show F7 only
+        // while docked. Never delay a raid's in-flight return leg.
+        if(!recent_destination(dest)){
+            preview_dest=dest;
+            phase(DATA_VIEW,0);
+            tap(7,5,0);
+            break;
+        }
+        phase(LAUNCH,0);tap(8,5,23);break;
     case LAUNCH:
+        if(flight || dest!=arrived || dest!=target(here) || get(0x65288)>fuel || invalid){
+            if(age<78)break;
+            stop("Check course");break;
+        }
 #ifdef PATROL_LAB
         // Optional second launch offset for paired cold-start comparisons.
         // Keep the normal recovery timing after a death.
@@ -1227,8 +1333,10 @@ static void fly(const struct machine_hook_io *io){
         if(here==arrived && flight){
             int x=(int)get(0x646f4);
             if(!invalid && (x || get(0x646f8))){
+                if(invalid || diverted || witch)break;
+                record_destination(here);
                 if(here==6&&fuel==2)returns++;
-                nav_misses=0;match_ship=0;reset_pursuit();reset_break();fast_final=fast_approach||strategy==RAID;
+                lead_id=waiting_lane=0;nav_misses=0;inbound_until=elapsed;match_ship=tail_ship=tail_pending=0;tail_start=elapsed-70;reset_pursuit();reset_break();fast_final=fast_approach||strategy==RAID;
                 short_course=front==13&&(quick||strategy==RAID)&&intercept_ready();
                 retreat=retry_final=approach_hit=rejoining=false;last_damage=elapsed;side=x>0;angle_wait=turn=braked=0;abort_base=aborts;phase(APPROACH,settle_frames()+variation);
             }
@@ -1242,13 +1350,14 @@ static void fly(const struct machine_hook_io *io){
            (homeward() && elapsed-last_damage>45 && held!=112)){
             if(held==112)release();
             contact=0;
-        }else if(combat_window() && (contact||get(0x5a938)<24||get(0x5a934)<24) && defend()){if(boost)boost(false);break;}
+        }else if((combat_window() || (contact && inbound_fight())) && (contact||get(0x5a938)<24||get(0x5a934)<24) && defend()){if(boost)boost(false);break;}
         contact=0;intercept_sample.ship=0;pass_ship=0;
         if(strategy==RAID&&front==13&&ecm&&energy&&here==4&&fuel==36&&cash>=1600&&
            !turn&&!held&&age>=1800&&bank>50){
+            if(boost)boost(false);
             phase(RETURN_CHART,0);tap(6,5,30);break;
         }
-        if(brake_frames && !turn && !held){restore_throttle();return;}
+        if(brake_frames && (!turn || (turn==1 && !braked)) && !held){restore_throttle();return;}
         guide();
         if(boost && (invalid || retreat || ((fore<26 || aft<26) && !recovery_clear())))boost(false);
         break;
@@ -1260,6 +1369,11 @@ static bool same(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return 
 static bool cmd(const char *s,char *reply,uint32_t n){
     if(n<3)return false;
     invalid=false;
+    for(unsigned i=0;i<PERSONALITIES;i++)if(same(s,role_commands[i])){
+        requested_role=(enum Personality)i;
+        reply[0]='O';reply[1]='K';reply[2]=0;
+        return true;
+    }
     if(same(s,"tune")){
         if(!a3000_has_notes(hw))return false;
         silence_score();dock_tune=dock_tune==CAUTION?DANUBE:dock_tune==DANUBE?LIGHTS:CAUTION;
@@ -1272,6 +1386,7 @@ static bool cmd(const char *s,char *reply,uint32_t n){
         if(!boost)return false;
         auto_turbo=same(s,"boost");
         if(!auto_turbo)boost(false);
+#ifdef TRACE_ELITE_STORES
     }else if(same(s,"newpass")||same(s,"keepcourse")){
         if(!master_flight||saving_step||state==APPROACH||witch||held)return false;
         change_angle=same(s,"newpass");
@@ -1280,30 +1395,33 @@ static bool cmd(const char *s,char *reply,uint32_t n){
         if(saving_step||state==APPROACH||witch||held)return false;
         master_flight=same(s,"masterflight");
         reset_pursuit();
+#endif
     }else if(same(s,"quick")||same(s,"standard")){
         if(saving_step||strategy==RAID)return false;
         fast_approach=quick=same(s,"quick");
+#ifdef TRACE_ELITE_STORES
     }else if(same(s,"scout")||same(s,"efficient")||same(s,"curious")||same(s,"raid")){
-        if(saving_step||state==CHART||state==VERIFY||state==RETURN_CHART||state==RETURN_CHECK)return false;
+        if(saving_step||state==CHART||state==VERIFY||state==DATA_VIEW||state==RETURN_CHART||state==RETURN_CHECK)return false;
         if(same(s,"raid")){
             if(!instruments||front!=13||!ecm||!energy)return false;
             route=0;strategy=RAID;
         }else strategy=same(s,"scout")?SCOUT:same(s,"efficient")?EFFICIENT:CURIOUS;
-    }else if(same(s,"focus")||same(s,"lead1")||same(s,"lead")||same(s,"wide")||same(s,"pursuit")||same(s,"hunter")||same(s,"marksman")||same(s,"intercept")||same(s,"adaptive")||same(s,"hybrid")||same(s,"guard")||same(s,"gunner")||same(s,"neural")||same(s,"predict")||same(s,"classic")){
+    }else if(same(s,"focus")||same(s,"lead1")||same(s,"lead")||same(s,"wide")||same(s,"pursuit")||same(s,"hunter")||same(s,"marksman")||same(s,"intercept")||same(s,"adaptive")||same(s,"hybrid")||same(s,"guard")||same(s,"gunner")||same(s,"neural")||same(s,"predict")||same(s,"labclassic")){
         reset_break();tracking=0;
         adaptive=same(s,"adaptive");learning=0;
         pursuit=same(s,"focus")?FOCUS:same(s,"lead1")?LEAD1:same(s,"lead")?LEAD:same(s,"wide")?WIDE:same(s,"hunter")?HUNTER:same(s,"pursuit")?PURSUIT:NO_PURSUIT;
         marksman=pursuit!=NO_PURSUIT||same(s,"marksman");
         intercept=marksman||same(s,"intercept");
-        classic=intercept||adaptive||same(s,"classic")||same(s,"hybrid");
+        classic=intercept||adaptive||same(s,"labclassic")||same(s,"hybrid");
         guard=adaptive||same(s,"guard")||same(s,"hybrid");
         gunner=(!classic&&guard)||same(s,"gunner");
         neural=gunner||same(s,"neural");
     }else if(same(s,"patrol")){
-        if(!instruments||front!=13||saving_step||state==CHART||state==VERIFY||state==RETURN_CHART||state==RETURN_CHECK)return false;
+        if(!instruments||front!=13||saving_step||state==CHART||state==VERIFY||state==DATA_VIEW||state==RETURN_CHART||state==RETURN_CHECK)return false;
         strategy=FIXED;patrol=patrol==1?5:patrol==5?7:1;
+#endif
     }else if(same(s,"save")){
-        if(!hw->writable||!hw->save_window||held||saving_step||!result||result==waiting||get(0x65910)||!jameson()||invalid)return false;
+        if(state==DATA_VIEW||!hw->writable||!hw->save_window||held||saving_step||!result||result==waiting||get(0x65910)||!jameson()||invalid)return false;
         manual_save=true;saved_cash=get(0x6534c);saved_system=system_id(0x65258);begin_save();
     }else if(same(s,"stop")){loading_jameson=false;stop("Manual");}
     else if(same(s,"start")){
@@ -1329,7 +1447,7 @@ static char *number(char *p,unsigned v){
 }
 static const char *status(void){
     char *p=append(report,"{\"title\":\"Elite Agent\",\"fields\":[[\"Pilot\",\"");
-    p=append(p,loading_jameson&&saving_step?"Loading Jameson":saving_step>=10?"Reloading":saving_step?"Saving":reason?reason:witch?"Witchspace":yielding_exit?"Avoiding exit traffic":(state==APPROACH && retreat)?"Going around":lane_side?"Yielding":task[state]);
+    p=append(p,loading_jameson&&saving_step?"Loading Jameson":saving_step==10?"Game over":saving_step>=11?"Reloading":saving_step?"Saving":reason?reason:witch?"Witchspace":yielding_exit?"Avoiding exit traffic":(state==APPROACH && retreat)?"Going around":lane_side?"Yielding":task[state]);
     p=append(p,"\"],[\"Legs\",\"");
     p=number(p,legs);
     p=number(append(p,"\"],[\"Traffic yields\",\""),yields);
@@ -1345,6 +1463,7 @@ static const char *status(void){
         p=number(append(p," / "),nav_peak);
     }
     if(aborts)p=number(append(p,"\"],[\"Docking aborts\",\""),aborts);
+    if(lane_brakes)p=number(append(p,"\"],[\"Following brakes\",\""),lane_brakes);
     if(exit_yields)p=number(append(p,"\"],[\"Departure yields\",\""),exit_yields);
     if(master_flight && front==4){
         p=append(p,retries?"\"],[\"Pulse flight\",\"Standard retry":"\"],[\"Pulse flight\",\"Master + lead");
@@ -1364,8 +1483,8 @@ static const char *status(void){
     p=number(append(p,",[\"ECM attempts\",\""),ecm_uses);
     p=append(p,"\"]");
     if(instruments){
-        if(front==13){
-            p=append(append(p,",[\"Patrol from Riedquat\",\""),systems[route?route:choose()].name);
+        if(front==13 && active_role!=TRADER){
+            p=append(append(p,",[\"Patrol from Riedquat\",\""),systems[route?route:patrol_choice()].name);
             p=append(p,"\"]");
         }
         unsigned n=grade(score);
@@ -1386,11 +1505,19 @@ static const char *status(void){
     }
     unsigned gain=banked>=initial_score?banked-initial_score:0;
     unsigned seconds=frames/50,rate=rate100(gain,frames);
-    p=append(append(p,",[\"Strategy\",\""),strategy==SCOUT?"Scout":strategy==RAID?"Diso raid":strategy==CURIOUS?"Curious":strategy==FIXED?"Fixed":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B61 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B61 pursuit");
+    p=append(append(p,",[\"Personality\",\""),role_names[active_role]);
+    if(active_role!=requested_role)
+        p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
+    p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Least recent":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B68.4 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B68.4 pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
+    if(state==DATA_VIEW){
+        p=append(append(p,"\"],[\"Planned destination\",\""),systems[preview_dest].name);
+        p=number(append(p,"\"],[\"System data seconds left\",\""),age<DATA_FRAMES?(DATA_FRAMES-age+49)/50:0);
+    }
+    p=visit_fields(p);
     p=number(append(p,"\"],[\"Banked score\",\""),banked);
     p=number(append(p,"\"],[\"Session gain\",\""),gain);
     p=number(append(p,"\"],[\"Emulated time\",\""),seconds/3600);
@@ -1415,26 +1542,24 @@ static const char *status(void){
     if(!classic){
         p=number(append(p,"\"],[\"Evasive actions\",\""),low_frames);
     }
-    if(instruments&&front==13)for(unsigned i=0;i<NROUTES;i++){
+    if(instruments&&front==13&&active_role==CLASSIC)for(unsigned i=0;i<NROUTES;i++){
         struct Route *r=routes+i;
         p=append(append(p,"\"],[\""),systems[r->id].name);
         p=number(append(p," round trips / points\",\""),r->visits);
         p=number(append(p," / "),r->points);
     }
     p=number(append(p,"\"]],\"progress\":{\"label\":\"Elite • banked combat points\",\"max\":9800,\"value\":"),banked);
-    p=append(p,"},\"actions\":["
-        "{\"label\":\"Efficient\",\"cmd\":\"efficient\"},{\"label\":\"Curious\",\"cmd\":\"curious\"},"
-        "{\"label\":\"Classic\",\"cmd\":\"classic\"},{\"label\":\"Predictive\",\"cmd\":\"predict\"},"
-        "{\"label\":\"Neural\",\"cmd\":\"neural\"},{\"label\":\"Gunner\",\"cmd\":\"gunner\"},{\"label\":\"Guard\",\"cmd\":\"guard\"},{\"label\":\"Hybrid\",\"cmd\":\"hybrid\"},{\"label\":\"Adaptive\",\"cmd\":\"adaptive\"},{\"label\":\"Scout\",\"cmd\":\"scout\"},{\"label\":\"Intercept\",\"cmd\":\"intercept\"},{\"label\":\"Marksman\",\"cmd\":\"marksman\"},{\"label\":\"Pursuit\",\"cmd\":\"pursuit\"},{\"label\":\"Hunter\",\"cmd\":\"hunter\"},{\"label\":\"Wide\",\"cmd\":\"wide\"},{\"label\":\"Lead\",\"cmd\":\"lead\"},{\"label\":\"Lead1\",\"cmd\":\"lead1\"},{\"label\":\"Focus\",\"cmd\":\"focus\"},");
-    if(instruments&&front==13&&ecm&&energy)p=append(p,"{\"label\":\"Diso raid\",\"cmd\":\"raid\"},");
-    if(strategy!=RAID)p=append(p,fast_approach?"{\"label\":\"Standard approach\",\"cmd\":\"standard\"},":"{\"label\":\"Fast approach\",\"cmd\":\"quick\"},");
-    if(instruments&&front==13)p=append(p,"{\"label\":\"Cycle patrol\",\"cmd\":\"patrol\"},");
-    if((front==4 || master_flight) && state!=APPROACH && !saving_step && !witch && !held){
-        if(master_flight)p=append(p,change_angle?"{\"label\":\"Lead only\",\"cmd\":\"keepcourse\"},":"{\"label\":\"Try new angle\",\"cmd\":\"newpass\"},");
-        p=append(p,master_flight?"{\"label\":\"Standard flight\",\"cmd\":\"normalflight\"},":"{\"label\":\"Master flight (test)\",\"cmd\":\"masterflight\"},");
+    p=append(p,"},\"actions\":[");
+    for(unsigned i=0;i<PERSONALITIES;i++){
+        p=append(append(p,"{\"label\":\"Pilot Style: "),role_names[i]);
+        p=append(append(p,"\",\"cmd\":\""),role_commands[i]);
+        p=append(p,i==requested_role?"\",\"on\":true},":"\",\"on\":false},");
     }
+    p=append(p,fast_approach?"{\"label\":\"Docking Mode: Standard approach\",\"cmd\":\"standard\"},":"{\"label\":\"Docking Mode: Fast approach\",\"cmd\":\"quick\"},");
     if(a3000_has_notes(hw)){
-        p=append(p,dock_tune==LIGHTS?"{\"label\":\"Use No Time for Caution\",\"cmd\":\"tune\"},":dock_tune==CAUTION?"{\"label\":\"Use Blue Danube\",\"cmd\":\"tune\"},":"{\"label\":\"Use Station Lights\",\"cmd\":\"tune\"},");
+        p=append(p,"{\"label\":\"Docking Tune: Use ");
+        p=append(p,dock_tune==LIGHTS?"No Time for Caution":dock_tune==CAUTION?"Blue Danube":"Station Lights");
+        p=append(p,"\",\"cmd\":\"tune\"},");
         p=append(p,music_volume?"{\"label\":\"Music off\",\"cmd\":\"music\"},":"{\"label\":\"Music on\",\"cmd\":\"music\"},");
         if(music_volume)p=append(p,"{\"label\":\"Cycle music volume\",\"cmd\":\"level\"},");
     }

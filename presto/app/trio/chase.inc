@@ -4,7 +4,7 @@
 static unsigned match_tick,match_ship;
 static bool pace(unsigned ship,int a,int b,int c,bool locked,int lead[2]){
     if(!master_flight || !classic || (front!=13 && front!=5) || !ecm || !energy ||
-       turn || witch || invalid || breaking_off() || state!=APPROACH)return false;
+       (turn && !inbound_fight()) || witch || invalid || breaking_off() || state!=APPROACH)return false;
     int off=mag(a)+mag(b);
     if(c<300 || c>4600 || off>c*2 || !((get(ship+56))&255))return false;
     unsigned speed=get(ship+24),kind=get(ship+108);
@@ -24,12 +24,22 @@ static bool pace(unsigned ship,int a,int b,int c,bool locked,int lead[2]){
         }
         view[i]=dot/32768;
     }
-    if(view[2]<=0)return false; // keep established head-on and crossing policy
-    int cap=c/14+4;
+    if(view[2]<=0)return false;
+    // Measured rotation commands. A straight-running fighter gets no
+    // extra braking. Keep unknown models on the established controller.
+    int turn_a=(int)get(ship),turn_b=(int)get(ship+4);
+    if(invalid || turn_a< -32 || turn_a>32 || turn_b< -32 || turn_b>32)return false;
+    int agility=kind==17?12:kind==18?6:
+        (kind==15 || kind==19 || kind==21 || kind==22 || kind==34)?10:0;
+    int rate=mag(turn_a)+mag(turn_b);
+    bool hard=agility>=10 && rate>=agility+4 && c<1850;
+    // The fast-turning models get six updates when sliding outwards
+    // in the close cone. Keep the present line of sight for the laser.
+    bool pulling=a*view[0]+b*view[1]>0;
+    bool lag=hard && pulling && off<c/3;
+    int cap=c/(lag?6:pulling && off<=c/5?10:14)+4;
     if(!locked)for(int i=0;i<2;i++){
-        // Add one motion update of steering lead near centre only.
-        // The actual trigger still uses the present sight picture.
-        int ahead=view[i]*(off>c/5?2:3);
+        int ahead=view[i]*(lag?6:off>c/5?2:pulling?4:3);
         lead[i]=ahead>cap?cap:ahead< -cap?-cap:ahead;
     }
     // Keep the trigger free when the real sight is close. Never alter
@@ -43,10 +53,19 @@ static bool pace(unsigned ship,int a,int b,int c,bool locked,int lead[2]){
     if(off>c/3)want+=4;
     if(want<0)want=0;
     if(want>22)want=22;
+    if(hard && (pulling || off>c/4)){
+        // Reduce turn radius before overshooting a fast-turning ship.
+        int trim=agility==12?37:32;
+        if(c>1100)trim-=(c-1100)/60;
+        if(want<trim)want=trim;
+    }else if(brake_frames>22 && (rate<=6 || c>1650)){
+        if(want>10)want=10;
+    }
     int diff=want-(int)brake_frames;
     if(mag(diff)<4)return true;
     unsigned key=diff>0?113:114;
-    unsigned n=mag(diff)>6?6:mag(diff);
+    int limit=(hard || brake_frames>22)?10:6;
+    unsigned n=mag(diff)>limit?limit:mag(diff);
     tap(key,n,0);
     if(held==key){
         match_tick=elapsed;

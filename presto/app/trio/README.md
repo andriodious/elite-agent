@@ -6,19 +6,26 @@ One optional download serves BBC Master, Model B and Acorn A3000 on Pimoroni Pre
 
 1. Save progress and keep a copy of your previous plugin. Update to [RP2350 8-bit Retro v0.9.12](https://github.com/andriodious/rp2350-8-bit-retro/releases/tag/v0.9.12) or firmware that accepts **0x105** packages and A3000 splash callbacks. Older installers can erase the slot before rejecting this file.
 2. On an Acorn machine, open **Plugin → Install plugin** in the Presto web interface and select `elite-agent.bin`. On A3000, wait for the desktop and close any menus first. Leave power connected through the progress display and restart. One installation replaces the single shared slot. Use the same panel for removal.
-3. On BBC, load a supported Elite build and allow five seconds for identification and startup. See [BBC compatibility](../dual/README.md). On A3000, start **!Elite** from a writable copy of your disc. The web controls include Classic and Adaptive pilots, turbo and docking music. Back up media before using automatic saving.
+3. On BBC, load a supported Elite build and allow five seconds for identification and startup. See [BBC compatibility](../dual/README.md). On A3000, start **!Elite** from a writable copy of your disc. The [FS2 firmware checkpoint](https://github.com/andriodious/rp2350-8-bit-retro/tree/reference/a3000-r47c-fs2-20261220) includes web controls for Classic, Explorer, Trader and Mercenary pilots, turbo and docking music. Back up media before using automatic saving.
+
+## B68.4 A3000 test checkpoint
+
+The pilot checks the destination on the chart, displays System Data for ten seconds, then checks the selected system, planned route and fuel again on the status screen before launch. This gives temporary changes on the preview screen time to settle. If the course remains wrong, the pilot stops with **Check course**.
+
+This checkpoint also includes the B68.3 change to play Game Over at normal speed. Automatic turbo can resume when the pilot requests the Filer.
+
+The initial Presto trial completed the preview and a jump from Lave to Riedquat. Repeated departures, traffic during docking and Game Over audio still need hardware testing. Use a backup of your commander for testing.
 
 ## A3000 equipment purchases
 
 This test build adds a fix for missed equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
 
-This checkpoint contains **B61** for local testing. The package is 845,900 bytes with SHA-256 `2d0262fa847e8b6f5fb7fd3da83f033e857cff05aa49fed476a42859eaaf751e`. The BBC payloads are unchanged from R40.5 Splash. The shared version string remains `bbc-auto-20261215`. Use the hash to identify the exact download.
+The separate **B68.4** package is 845,640 bytes with SHA-256 `3c227ac5ba60c75736e5f17daf9bc5d7bc0e0d67d38e0f6709da30a06e25cd87`. The BBC payloads are unchanged from R40.5 Splash. The shared version string remains `bbc-auto-20261215`. Use the hash to identify the exact download.
 
-Run the focused regression test from the repository root without a ROM or disc image.
+Run the A3000 regression tests from the repository root without a ROM or disc image.
 
 ```sh
-cc -std=c11 -O2 -Ipresto/app/trio/api tests/a3000_equipment.c -o /tmp/a3000-equipment
-/tmp/a3000-equipment
+bash tests/a3000.sh
 ```
 
 ## Rebuild and verify
