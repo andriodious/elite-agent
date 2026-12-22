@@ -52,11 +52,8 @@ static int choose(void){
     }
     return best->id;
 }
-static void bank_return(int here,unsigned points){
-    banked=points;
-    if(!route||here!=4)return;
-    for(unsigned i=0;i<NROUTES;i++)if(routes[i].id==route){
-        struct Route *r=routes+i;
+static unsigned checkpoint_frame;
+static void credit_return(struct Route *r,unsigned points,unsigned end){
         r->visits++;
         // Fade older observations once the route has an hour of data.
         if(master_flight && strategy==EFFICIENT && r->seconds>=3600){
@@ -64,7 +61,13 @@ static void bank_return(int here,unsigned points){
             r->seconds/=2;
         }
         if(points>=round_score&&points<=9800)r->points+=points-round_score;
-        r->seconds+=(frames-round_start)/50;
+        r->seconds+=(end-round_start)/50;
+ }
+static void bank_return(int here,unsigned points){
+    banked=points;
+    if(!route||here!=4)return;
+    for(unsigned i=0;i<NROUTES;i++)if(routes[i].id==route){
+        credit_return(routes+i,points,window_open?checkpoint_frame:frames);
     }
     route=0;
 }

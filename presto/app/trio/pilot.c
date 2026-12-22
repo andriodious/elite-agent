@@ -1150,6 +1150,7 @@ static void open_checkpoint(void){
     if(window_open)return;
     hw->save_window(true);
     window_open=true;
+    checkpoint_frame=frames;
     plg_stage();
 }
 static void save_tick(void){
@@ -1182,10 +1183,11 @@ static void save_tick(void){
     case 7:if(hw->save_seq!=sequence){plg_commit();saving_step++;}break;
     case 8:if(desktop_at(1016,72)){tap(112,5,18);saving_step++;}break;
     case 9:if(hw->mode13 && result!=waiting){
-        plg_commit();plg_cancel();window_open=false;
+        plg_commit();plg_cancel();
         saving_step=0;
         finish_tactic(saved_score,true);
         bank_return(saved_system,saved_score);
+        window_open=false;
         note_stop(saved_system,saved_cash,clean_arrival);
         if(manual_save){manual_save=false;stop("Saved");}
         else if(saved_score>=9800)stop("Elite achieved");
@@ -1442,6 +1444,8 @@ static void fly(const struct machine_hook_io *io){
         phase(LAUNCH,0);tap(8,5,23);return;
     }
     unsigned session=get(0x654b8),flight=get(0x65910),cash=get(0x6534c),fuel=get(0x65394);
+    // Cache eligibility here so a web status read never touches guest RAM.
+    patrol_ready=!trading && front==13 && ecm && energy && cash>=2000;
     int here=system_id(0x65258),dest=system_id(0x6524c);
     if(invalid||!here||fuel>70||(flight!=0&&flight!=10)){
         if(state>TITLE){if(++unstable>60)stop("Unknown state");}
@@ -1667,7 +1671,7 @@ static void fly(const struct machine_hook_io *io){
             stop("Check chart selection");break;
         }
         if(here==4 && need_shop())route=0;
-        if(here==4&&!route&&!need_shop()&&front==13&&strategy!=RAID&&active_role==CLASSIC){
+        if(here==4&&!route&&!need_shop()&&front==13&&strategy!=RAID&&(active_role==CLASSIC||active_role==MERCENARY)){
             route=dest;round_start=frames;round_score=score;
         }
         select_tactic(dest,score,retries!=0);
@@ -1900,8 +1904,8 @@ static const char *status(void){
     if(active_role!=requested_role)
         p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
     p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Chart exploration":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B70.1-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B70.1-log pursuit");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B71b-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B71b-log pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Pages seen / retries / missed\",\""),preview_seen);
@@ -1961,7 +1965,7 @@ static const char *status(void){
     if(!classic){
         p=number(append(p,"\"],[\"Evasive actions\",\""),low_frames);
     }
-    if(instruments&&front==13&&active_role==CLASSIC)for(unsigned i=0;i<NROUTES;i++){
+    if(instruments&&front==13&&(active_role==CLASSIC||active_role==MERCENARY))for(unsigned i=0;i<NROUTES;i++){
         struct Route *r=routes+i;
         p=append(append(p,"\"],[\""),systems[r->id].name);
         p=number(append(p," round trips / points\",\""),r->visits);

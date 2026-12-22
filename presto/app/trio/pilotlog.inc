@@ -7,6 +7,7 @@ _Static_assert(sizeof visits==sizeof ((Log*)0)->recent,"recent range");
 _Static_assert(offsetof(Log,commander_crc)==16 && offsetof(Log,crc)==1020,"CRC fields");
 _Static_assert(offsetof(Log,galaxy)==859 && offsetof(Log,charts)==860,"galaxy fields");
 static Log plg;                         // PSRAM. Never put this on the stack.
+#include "combatlog.inc"
 static uint32_t plg_epoch,plg_ticket,plg_confirmed;
 static bool plg_read,plg_enabled,plg_pending;
 static const char *plg_status="Waiting";
@@ -57,6 +58,7 @@ static void plg_load(unsigned here,unsigned credits,unsigned points){
         visit_charts[i]=visit_chart(&plg,i);visits[i]=recent_at(&plg,i);
     }
     for(unsigned i=0;i<sizeof profit/sizeof *profit;i++)profit[i]=plg.profit[i];
+    combat_load(&plg);
     plg_confirmed=plg.seq;plg_enabled=true;plg_status="Loaded";
 }
 
@@ -111,6 +113,7 @@ static void plg_stage(void){
     }
     l->preferences=1;l->role=requested_role;l->fast=fast_approach;l->quick=quick;
     l->tune=dock_tune;l->volume=music_volume;l->boost=auto_turbo;
+    combat_stage(l);
     l->crc=digest32(l,offsetof(Log,crc));
     if(!valid(l) || fs->WriteLocalFile(A3000_FILE_PILOTLOG,plg_epoch,sequence,
                                       l,sizeof *l,&plg_ticket)!=A3000_FILE_OK){

@@ -16,7 +16,11 @@ static unsigned last_visit(unsigned id){
     for(unsigned i=0;i<visit_count;i++)if(visit_charts[i]==current_chart&&visits[i]==id)return i;
     return VISIT_LIMIT;
 }
+static bool patrol_ready;
+#include "classic.inc"
 static int patrol_choice(void){
+    if(active_role==CLASSIC && strategy==EFFICIENT && current_chart==1 && patrol_ready)
+        return classic_patrol(choose());
     if(active_role==TRADER)return 1;
     if(active_role!=EXPLORER)return choose();
     int best=routes[0].id;

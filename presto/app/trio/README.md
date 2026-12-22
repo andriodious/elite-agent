@@ -6,11 +6,11 @@ One optional download serves BBC Master, Model B and Acorn A3000 on Pimoroni Pre
 
 1. Save progress and keep a copy of your previous plugin. Update to [RP2350 8-bit Retro v0.9.14](https://github.com/andriodious/rp2350-8-bit-retro/releases/tag/v0.9.14) or firmware that accepts **0x105** packages and A3000 splash callbacks. Older installers can erase the slot before rejecting this file.
 2. On an Acorn machine, open **Plugin → Install plugin** in the Presto web interface and select `elite-agent.bin`. On A3000, wait for the desktop and close any menus first. Leave power connected through the progress display and restart. One installation replaces the single shared slot. Use the same panel for removal.
-3. On BBC, load a supported Elite build and allow five seconds for identification and startup. See [BBC compatibility](../dual/README.md). On A3000, start **!Elite** from a writable copy of your disc. Use R50a for PilotLog.
+3. On BBC, load a supported Elite build and allow five seconds for identification and startup. See [BBC compatibility](../dual/README.md). On A3000, use a writable copy of your disc. R52a-HD2 starts the recognised ELITE.ADF automatically even when drive 4 is mounted.
 
-## B70.1 Guard on the A3000
+## B71b Guard on the A3000
 
-The package includes the PilotLog reader and B70.1-log pilot.
+The package includes the PilotLog reader and B71b-log pilot. Classic uses saved visits to break repeated patrol loops. PilotLog carries route timing and combat points across reloads. The two BBC payloads are unchanged from B70.1 Guard.
 
 
 Before a docked departure to a destination outside the last 20 visits, the pilot requests System Data. It checks the heading in video memory before starting the ten-second timer. If the page fails to appear it can retry twice, then skips the preview. The web panel shows pages seen, retries and misses.
@@ -19,9 +19,9 @@ The pilot returns to F8 to check the destination, intended route and available f
 
 ## A3000 equipment purchases
 
-B70.1 Guard retains the fix for missed equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
+B71b Guard retains the fix for missed equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
 
-The separate **B70.1 Guard** package is 866,052 bytes with SHA-256 `a98a012237b57389a8bc2dc9657932d7974de9573648aea78ae8272e49391d7a`. The BBC pilots wait for a confirmed load before trading or saving. The shared version string remains `bbc-auto-20261215`. Use the hash to identify the exact download.
+The separate **B71b Guard** package is 867,080 bytes with SHA-256 `a41a63ba9fd4b0156d87fc5e72f9a45ae8a7f957d2028ebc81b6d9b174e67ff7`. The BBC pilots wait for a confirmed load before trading or saving. The shared version string remains `bbc-auto-20261215`. Use the hash to identify the exact download.
 
 Run the A3000 regression tests from the repository root without a ROM or disc image.
 
