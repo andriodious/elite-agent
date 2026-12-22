@@ -3,7 +3,7 @@
 // Work in ship-list units per motion update, roughly two guest frames.
 static unsigned match_tick,match_ship;
 static bool pace(unsigned ship,int a,int b,int c,bool locked,int lead[2]){
-    if(!master_flight || !classic || (front!=13 && front!=5) || !ecm || !energy ||
+    if(!master_flight || !classic || (front!=13 && front!=5) || (front==5 && !ecm) || !energy ||
        (turn && !inbound_fight()) || witch || invalid || breaking_off() || state!=APPROACH)return false;
     int off=mag(a)+mag(b);
     if(c<300 || c>4600 || off>c*2 || !((get(ship+56))&255))return false;

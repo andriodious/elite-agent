@@ -21,6 +21,7 @@ static void start_commander(void)
 {
     clear_candidate();
     s_auto_stopped = false;
+    s_load_failed = false;
     set_on(true);
     memcpy(g_load_name, s_tot.name, sizeof g_load_name - 1);
     g_load_name[sizeof g_load_name - 1] = 0;

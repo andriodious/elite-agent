@@ -1,0 +1,4 @@
+Set PilotLog$Dir <Obey$Dir>
+IconSprites <Obey$Dir>.!Sprites
+Set File$Type_B6D PilotLog
+Set Alias$@RunType_B6D Run <Obey$Dir>.!Run %%*0

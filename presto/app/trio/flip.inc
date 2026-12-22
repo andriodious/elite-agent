@@ -32,7 +32,7 @@ static unsigned find_tail(void){
     return invalid?0:best;
 }
 static bool reverse_turn(bool hit){
-    if((turn && !inbound_room()) || witch || !energy || !ecm || front!=13 || invalid){
+    if((turn && !inbound_room()) || witch || !energy || front!=13 || invalid){
         tail_ship=tail_pending=0;return false;
     }
     if(!tail_ship && hit && elapsed-tail_start>=70){

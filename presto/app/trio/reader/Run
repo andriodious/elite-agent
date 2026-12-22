@@ -1,0 +1,3 @@
+Set PilotLog$Dir <Obey$Dir>
+WimpSlot -min 64K -max 64K
+Run <PilotLog$Dir>.Reader %*0

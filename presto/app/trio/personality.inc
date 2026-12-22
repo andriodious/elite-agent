@@ -13,7 +13,7 @@ static void apply_role(void){
     route=0;
 }
 static unsigned last_visit(unsigned id){
-    for(unsigned i=0;i<visit_count;i++)if(visits[i]==id)return i;
+    for(unsigned i=0;i<visit_count;i++)if(visit_charts[i]==current_chart&&visits[i]==id)return i;
     return VISIT_LIMIT;
 }
 static int patrol_choice(void){

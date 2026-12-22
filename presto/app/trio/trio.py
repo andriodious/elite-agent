@@ -9,9 +9,9 @@ parser.add_argument("--source-rebuild", action="store_true",
                     help="check ABI and CRCs for a fresh dual/build.sh output on another host")
 args = parser.parse_args()
 bbc = args.pair.read_bytes()
-if len(bbc) != 748704:
+if len(bbc) != 748712:
     sys.exit("Unexpected BBC pair length")
-if not args.source_rebuild and hashlib.sha256(bbc).hexdigest()!='e129c43a9fc657fa3813c8424ca682ad229625eb77129f14431ab2b7df7bf2a3':
+if not args.source_rebuild and hashlib.sha256(bbc).hexdigest()!='6875a9810eb8fd4d7008925713198ace2db552f69c29a5383d2726816302ec0c':
     sys.exit("Expected the tested bbc-auto-20261215 pair")
 def check(d,m):
     if struct.unpack_from('<4sHHI',d)!=(b'BAPP',2,152,m) or d[12:60]!=bbc[12:60]:
@@ -22,7 +22,7 @@ def check(d,m):
 check(bbc,0x103)
 arc=Path('out/arc-child.bin').read_bytes()
 check(arc,5)
-if hashlib.sha256(arc).hexdigest() != "5e6ef3ee130a32f8f0ffca47bb16f5925bc49fd6c72098b45d9808b496e65df9":
+if hashlib.sha256(arc).hexdigest() != "72aeae6b651d2e22e98fb779a367c568c08d0547c113a357161242b84595f773":
     sys.exit("Unexpected checkpoint A3000 child")
 for start, end, machine in [(4096, 421888, 3), (421888, len(bbc), 1)]:
     n, = struct.unpack_from('<I', bbc, start + 60)

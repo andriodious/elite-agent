@@ -24,7 +24,12 @@ static bool manual,invalid,resumed_pilot;
 static const char *reason;
 // Fixed field text, validated monitor JSON (320 bytes), bounded system names
 // and at most ten decimal digits per counter. Stress tested by guard_tests.
-static char report[3456];
+static char report[3968];
+static bool window_open;
+static void plg_cancel(void);
+static void plg_stage(void);
+static void plg_commit(void);
+static void plg_load(unsigned here,unsigned credits,unsigned points);
 static unsigned get(unsigned addr){
     unsigned v=0;
     if(!word(hw,addr,&v))invalid=true;
@@ -40,10 +45,12 @@ static bool release(void){
     held=release_in=0;
     return true;
 }
+static void end69(const char *why);
 static void stop(const char *s){
+    end69(s);
     if(boost)boost(false);
     if(a3000_has_audio_mute(hw))hw->audio_mute_ms(0);
-    if(saving_step)hw->save_window(false);
+    if(saving_step){hw->save_window(false);plg_cancel();window_open=false;}
     saving_step=0;release();manual=true;reason=s;phase(HALT,0);
 }
 static void tap(unsigned k,unsigned frames,unsigned pause){
@@ -70,7 +77,7 @@ struct Upgrade { unsigned row,slot,value,cost; };
 static const struct Upgrade upgrades[]={
     {68,0,5,7200}, {52,13,1,6000}, {100,8,1,15000},{132,0,13,53000}
 };
-static unsigned order,quote,upgrade_retries;
+static unsigned order,quote,upgrade_retries,repairs69;
 static unsigned gear(unsigned slot){return get(0x65310+4*slot);}
 static bool plan_upgrade(unsigned cash,int here){
     if(here!=2&&here!=3)return false;
@@ -97,6 +104,7 @@ static void buy_upgrade(unsigned cash){
     const struct Upgrade *u=&upgrades[order];
     if(selected==2){
         if(gear(u->slot)!=u->value||cash!=quote-u->cost||invalid){stop("Check equipment");return;}
+        if(u->slot&&gear(0)==13)repairs69++;
         selected=0;phase(BUY,0);tap(3,5,55);return;
     }
     if(cash!=quote){stop("Quote changed");return;}
@@ -128,18 +136,294 @@ static void buy_upgrade(unsigned cash){
 }
 static const struct System {const char *name;int x,y;} systems[]={
     {"",0,0},{"LAVE",20,173},{"LEESTI",13,186},{"ZAONCE",33,185},
-    {"RIEDQUAT",3,181},{"USZAA",3,153},{"DISO",11,174},{"ORERVE",12,203}
+    {"RIEDQUAT",3,181},{"USZAA",3,153},{"DISO",11,174},{"ORERVE",12,203},
+    {"TIBEDIED",2,90},
+    {"QUBE",152,205},
+    {"LELEER",77,243},
+    {"BIARGE",83,208},
+    {"XEQUERIN",180,131},
+    {"TIRAOR",172,176},
+    {"RABEDIRA",69,249},
+    {"ZAATXE",236,0},
+    {"DIUSREZA",216,98},
+    {"TEAATIS",4,238},
+    {"RIINUS",93,49},
+    {"ESBIZA",244,40},
+    {"ONTIMAXE",84,164},
+    {"CEBETELA",194,11},
+    {"CEEDRA",245,220},
+    {"RIZALA",178,84},
+    {"ATRISO",55,245},
+    {"TEANREBI",214,7},
+    {"AZAQU",6,110},
+    {"RETILA",175,218},
+    {"SOTIQU",123,149},
+    {"INLEUS",186,26},
+    {"ONRIRA",22,232},
+    {"CEINZALA",18,20},
+    {"BIISZA",245,132},
+    {"LEGEES",4,253},
+    {"QUATOR",14,137},
+    {"AREXE",164,89},
+    {"ATRABIIN",96,130},
+    {"USANAT",108,230},
+    {"XEESLE",53,209},
+    {"ORESEREN",206,1},
+    {"INERA",82,16},
+    {"INUS",204,143},
+    {"ISENCE",52,128},
+    {"REESDICE",149,101},
+    {"TEREA",69,109},
+    {"ORGETIBE",26,47},
+    {"REORTE",19,151},
+    {"QUQUOR",164,220},
+    {"GEINONA",143,153},
+    {"ANARLAQU",111,127},
+    {"ORESRI",58,85},
+    {"ESESLA",65,190},
+    {"SOCELAGE",104,85},
+    {"GEREGE",113,58},
+    {"USLE",85,99},
+    {"MALAMA",234,32},
+    {"AESBION",45,139},
+    {"ALAZA",223,6},
+    {"XEAQU",104,36},
+    {"RAOROR",11,58},
+    {"ORORQU",102,57},
+    {"GEISGEZA",162,87},
+    {"ZAINLABI",164,163},
+    {"USCELA",70,117},
+    {"ISVEVE",227,149},
+    {"TIORANIN",202,86},
+    {"LEARORCE",108,27},
+    {"ESUSTI",133,121},
+    {"USUSOR",168,23},
+    {"MAREGEIS",73,121},
+    {"AATE",253,35},
+    {"SORI",251,252},
+    {"CEMAVE",6,0},
+    {"ARUSQUDI",39,22},
+    {"EREDVE",205,250},
+    {"REGEATGE",159,54},
+    {"EDINSO",3,81},
+    {"RA",12,135},
+    {"ARONAR",53,160},
+    {"ARRAESSO",138,223},
+    {"CEVEGE",7,73},
+    {"ORTEVE",63,35},
+    {"GEERRA",108,214},
+    {"SOINUSTE",244,48},
+    {"ERLAGE",220,104},
+    {"XEAAN",169,67},
+    {"VEIS",140,27},
+    {"ENSOREUS",52,224},
+    {"RIVEIS",168,110},
+    {"BIVEA",210,61},
+    {"ERMASO",139,175},
+    {"VELETE",195,39},
+    {"ENGEMA",244,92},
+    {"ATRIENXE",226,107},
+    {"BEUSRIOR",66,146},
+    {"ONTIAT",57,190},
+    {"ATARZA",168,113},
+    {"ARAZAES",160,36},
+    {"XEERANRE",105,132},
+    {"QUZADI",78,219},
+    {"ISTI",12,45},
+    {"DIGEBITI",117,192},
+    {"LEONED",151,6},
+    {"ENZAER",217,56},
+    {"TERAED",199,80},
+    {"VETITICE",105,152},
+    {"LAENIN",69,87},
+    {"BERAANXE",212,12},
+    {"ATAGE",226,219},
+    {"VEISTI",35,3},
+    {"ZAERLA",203,119},
+    {"ESREDICE",85,16},
+    {"BEOR",197,13},
+    {"ORSO",237,89},
+    {"USATQURA",97,39},
+    {"ERBITI",148,122},
+    {"REINEN",55,102},
+    {"ININBI",173,242},
+    {"ERLAZA",30,230},
+    {"CELABILE",235,4},
+    {"RIBISO",97,166},
+    {"QUDIRA",236,39},
+    {"ISDIBI",251,244},
+    {"GEQURE",208,230},
+    {"RARERE",203,206},
+    {"AERATER",209,78},
+    {"ATBEVETE",208,81},
+    {"BIORIS",220,214},
+    {"RAALE",93,29},
+    {"TIONISLA",38,193},
+    {"ENCERESO",85,189},
+    {"ANERBE",199,14},
+    {"GELAED",95,19},
+    {"ONUSORLE",81,216},
+    {"DIQUER",104,69},
+    {"ZADIES",120,112},
+    {"ENTIZADI",91,233},
+    {"ESANBE",173,132},
+    {"USRALAAT",184,179},
+    {"ANLERE",177,53},
+    {"TEVERI",235,78},
+    {"SOTIERA",81,30},
+    {"EDEDLEEN",207,16},
+    {"INONRI",114,161},
+    {"ESBEUS",75,94},
+    {"LERELACE",69,72},
+    {"ESZARAXE",229,149},
+    {"ANBEEN",130,52},
+    {"BIORLE",97,114},
+    {"ANISOR",160,129},
+    {"USRAREMA",81,249},
+    {"RIRAES",182,224},
+    {"ORRIRA",92,9},
+    {"XEER",141,116},
+    {"CEESXE",147,16},
+    {"ISATRE",113,2},
+    {"AONA",78,224},
+    {"ISINOR",47,191},
+    {"AANBIAT",91,47},
+    {"BEMAERA",49,198},
+    {"ININES",239,16},
+    {"EDZAON",162,201},
+    {"LERITEAN",221,191},
+    {"VEALE",155,60},
+    {"EDLE",167,33},
+    {"ANLAMA",25,96},
+    {"RIBILEBI",252,11},
+    {"RELAES",6,129},
+    {"DIZAONER",77,41},
+    {"RAZAAR",112,95},
+    {"ENONLA",99,106},
+    {"ISANLEQU",200,149},
+    {"TIBECEA",250,225},
+    {"SOTERA",15,5},
+    {"ESVEOR",88,52},
+    {"ESTEONBI",25,57},
+    {"XEESENRI",230,127},
+    {"ORESLE",190,210},
+    {"ERVEIN",196,193},
+    {"LARAIS",19,236},
+    {"ANXEBIZA",104,189},
+    {"DIEDAR",164,134},
+    {"ENINRE",47,106},
+    {"BIBE",172,238},
+    {"DIQUXE",249,211},
+    {"SORACE",74,34},
+    {"ANXEONIS",193,133},
+    {"RIANTIAT",189,63},
+    {"ZARECE",49,119},
+    {"MAESIN",152,229},
+    {"TIBIONIS",65,108},
+    {"GELEGEUS",253,159},
+    {"DIORA",200,227},
+    {"RIGETI",213,79},
+    {"BEGEABI",24,119},
+    {"ORRERE",6,143},
+    {"BETI",150,206},
+    {"GERETE",171,32},
+    {"QUCERERE",78,252},
+    {"XEONER",78,78},
+    {"XEZAOR",146,112},
+    {"RITILA",32,89},
+    {"EDORTE",139,85},
+    {"ZAALELA",46,220},
+    {"BIISORTE",213,129},
+    {"BEESOR",156,57},
+    {"ORESQU",22,217},
+    {"XEQUQUTI",221,250},
+    {"MAISES",151,58},
+    {"BIERLE",233,64},
+    {"ARZASO",216,225},
+    {"TEEN",117,39},
+    {"RIREDI",47,82},
+    {"TEORGE",45,46},
+    {"VEBEGE",89,195},
+    {"XEENLE",236,163},
+    {"ARXEZA",22,1},
+    {"EDREOR",241,4},
+    {"ESGEREAN",193,217},
+    {"DITIZA",27,110},
+    {"ANLE",228,0},
+    {"ONISQU",29,1},
+    {"ALEUSQU",215,122},
+    {"ZASOCEAT",186,72},
+    {"RILACE",81,133},
+    {"BEENRI",249,165},
+    {"LAEDEN",4,254},
+    {"MARIAR",96,178},
+    {"RIISER",52,74},
+    {"QUTIRI",44,176},
+    {"BIRAMABI",80,190},
+    {"SOORBI",134,235},
+    {"SOLAGEON",135,134},
+    {"TIQUAT",191,35},
+    {"REXEBE",98,17},
+    {"QUBEEN",132,243},
+    {"CETIISQU",96,242},
+    {"REBIA",26,61},
+    {"ORDIMA",132,79},
+    {"ARUSZATI",146,139},
+    {"ZALERIZA",247,196},
+    {"ZASOER",4,126},
+    {"RALEEN",156,208},
+    {"QURAVE",199,50},
+    {"ATREBIBI",166,182},
+    {"TEESDI",166,166},
+    {"ARARUS",51,237},
+    {"ARA",28,40},
+    {"TIANVE",227,0},
+    {"QUORTE",136,182},
+    {"SOLADIES",112,252},
+    {"MAXEEDSO",105,109},
+    {"XEXEDI",71,88},
+    {"XEXETI",146,237},
+    {"TIINLEBI",29,87},
+    {"RATEEDAR",102,193},
+    {"ONLEMA",138,248}
+};
+// Chart one. The original seven identifiers remain stable for saved patrols.
+static const unsigned short chart_id[256]={
+    8,9,10,11,12,13,14,1,15,16,17,18,19,20,21,22,
+    23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,
+    39,40,41,42,43,44,45,46,47,48,49,50,51,52,4,53,
+    54,55,56,57,58,59,60,2,61,62,63,64,65,66,67,68,
+    69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,
+    85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,
+    101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,
+    117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,
+    133,3,134,135,136,137,138,139,140,141,142,143,144,145,146,147,
+    148,149,150,6,151,152,153,154,155,156,157,5,158,159,160,161,
+    162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,
+    178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,
+    194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,
+    210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,
+    226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,
+    242,243,244,245,246,247,248,249,250,251,252,253,254,255,256,7,
 };
 static int system_id(unsigned p){
+    unsigned n=get(p==0x65258?0x6527c:0x65284);
+    if(n>255||invalid)return 0;
+    int id=chart_id[n];
     char name[12];
     if(!label(hw,p,name,sizeof name))return 0;
-    for(int i=1;i<sizeof systems/sizeof *systems;i++){
-        const char *s=systems[i].name;
-        unsigned j=0;
-        while(name[j]&&name[j]==s[j])j++;
-        if(!name[j]&&!s[j])return i;
-    }
-    return 0;
+    const char *s=systems[id].name;
+    unsigned j=0;
+    while(name[j]&&name[j]==s[j])j++;
+    return !name[j]&&!s[j]?id:0;
+}
+// Require matching chart coordinates for both ends while docked.
+// 0x6526c/70 selects the cursor. 0x65274/78 is the docked system.
+static bool chart_ok(int here,int dest){
+    if(!here||!dest||here==dest)return false;
+    return get(0x65274)==4*systems[here].x && get(0x65278)==2*systems[here].y &&
+           get(0x6526c)==4*systems[dest].x && get(0x65270)==2*systems[dest].y &&
+           get(0x65288)>0 && !invalid;
 }
 // Patrol between Riedquat and one of the three tested destinations.
 // Fall back to trading before the fuel reserve runs out.
@@ -147,7 +431,43 @@ static int system_id(unsigned p){
 #include "visits.inc"
 #include "personality.inc"
 static bool trading;
+// Plan only while docked. Use the existing verified shop flow and
+// trade until the net price plus the normal cash reserve is affordable.
+static bool need_shop(void){
+    return gear(0)==13 && (!gear(13)||!gear(8));
+}
+// Local route experiment. Never override equipment, trading or fuel reserves.
+static const unsigned short home70[]={0,2,2,1,2,4,2,2,26,161,14,230,181,62,24,57,110,179,168,209,230,29,240,35,203,112,195,161,49,197,206,45,176,179,46,43,224,136,129,21,168,186,78,115,116,175,1,161,232,36,182,159,148,52,63,57,78,142,18,76,174,43,149,94,204,187,128,28,97,94,160,22,31,247,192,61,26,46,157,9,8,168,255,140,204,35,147,157,149,65,48,187,113,204,78,157,149,102,36,230,175,255,86,89,187,227,116,112,127,73,186,168,29,93,174,67,42,27,206,57,20,209,22,124,177,65,65,124,168,3,230,29,18,230,52,49,11,149,13,23,93,168,91,120,190,50,64,53,54,115,14,177,40,67,86,234,230,3,168,3,57,13,127,35,97,194,15,46,145,170,54,186,240,31,199,201,204,138,138,206,214,115,201,27,240,168,12,23,42,161,42,215,177,65,46,6,161,97,14,106,67,194,153,129,41,61,7,123,97,103,124,60,201,247,230,64,31,220,177,194,25,31,41,23,94,215,179,230,182,3,51,79,28,139,18,79,150,201,147,67,225,5,244,187,62,181,38,175,25,48,236,36,116,9,194,130,189};
+static const unsigned char hops70[]={0,1,0,2,1,2,1,1,4,16,7,6,13,14,6,19,16,4,9,20,6,17,21,14,5,18,3,16,9,16,3,7,18,4,3,13,7,8,4,18,9,15,5,12,7,6,2,16,11,8,6,4,9,10,7,19,5,18,10,5,10,13,13,6,17,16,10,10,15,6,20,22,8,7,18,14,4,3,4,17,5,9,8,19,17,14,12,4,13,17,12,16,19,17,5,4,13,14,8,6,6,8,13,18,16,7,7,18,19,8,15,9,17,18,10,11,6,17,3,19,7,20,22,18,17,17,17,18,9,3,6,17,10,6,10,9,7,13,15,15,18,9,17,8,7,7,18,11,8,12,7,17,10,11,13,11,6,3,9,3,19,15,19,14,15,4,20,3,8,9,8,15,21,8,9,5,17,16,16,3,7,12,5,17,21,9,14,15,6,16,6,19,17,17,3,2,16,15,7,8,11,4,12,4,16,14,2,19,15,19,18,11,5,7,6,18,8,20,17,4,19,8,16,15,6,19,4,6,6,3,5,18,10,16,10,18,8,5,12,11,20,3,15,16,14,13,5,6,19,12,9,8,7,17,4,7,17};
+#include "revisit.inc"
+static int roam70(int here){
+    if(active_role!=EXPLORER||!here||gear(0)!=13||need_shop()||trading||get(0x6534c)<1600+100*(hops70[here]+2))return 0;
+
+    static const unsigned char gov[]={0,3,7,7,0,0,6,1,1,7,3,2,4,4,2,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,5,5,3,7,6,0,0,6,3,5,5,0,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4,1,1,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,0,0,6,7,3,5,5,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4,1,1,7,3,2,4,4,2,3,7,1,1,4,2,6,0,5,5,3,7,6,0,0,6,7,3,5,5,0,6,2,4};
+    int best=0,merit=-1;
+    unsigned top=0;int favourite=0;
+    for(int i=1;i<sizeof systems/sizeof *systems;i++){
+        int x=(systems[i].x-systems[here].x)*4,y=(systems[i].y-systems[here].y)*2;
+        int d=x*x+y*y;
+        if(!home70[i]||!d||d>4900)continue;
+        unsigned gain=eligible_profit(i);
+        if(gain>top){top=gain;favourite=i;}
+        int rank=10000*last_visit(i)+d+gov[i]*650;
+        if(rank>merit){merit=rank;best=i;}
+    }
+    return favourite?favourite:best;
+}
 static int target(int here){
+    int next=roam70(here);
+    if(next)return next;
+    if(need_shop()){
+        if(here==4)return 1; // Riedquat to Lave, then Leesti
+        if(here==1)return 2;
+    }
+    if(here>7){
+        // Return via the shortest known route to the original patrol area.
+        return home70[here];
+    }
     if(here==3)return 1;
     if(here==4)return get(0x6534c)<1600?1:route?route:patrol_choice();
     if(here==5||here==6||here==7)return 4;
@@ -196,6 +516,11 @@ static bool angle_ready(int angle){
 }
 static bool retreat,approach_hit,retry_final;
 static unsigned aborts,last_damage,abort_base;
+static unsigned exit_ticks,exit_turns;
+// Last healthy flight sample, never read the wreck as the last live ship.
+static unsigned seen_phase,seen_bank,seen_fore,seen_aft,seen_flags,seen_frame;
+static const char *loss_phase;
+static unsigned loss_bank,loss_fore,loss_aft,loss_flags,loss_age;
 static void abort_run(void){
     traffic_reset();
     retreat=true;rejoining=approach_hit=false;
@@ -493,7 +818,7 @@ static enum PursuitMode pursuit;
 // Shorten the settling period after arrival only on a military ship.
 // Preserve the standard controls when the commander has less equipment.
 static bool intercept_ready(void){
-    return intercept&&front==13&&ecm&&energy;
+    return intercept&&front==13&&energy;
 }
 // Follow a verified attacker through the approach, but hand back
 // control permanently at the first braking point for this docking.
@@ -675,7 +1000,7 @@ static bool beam_trial(void){
 // Allow a military patrol to continue up to six unbanked points while
 // energy is strong. Keep the existing low-shield and age cutoffs.
 static bool homeward(void){
-    return master_flight && classic && (front==13 || front==5) && ecm && energy &&
+    return master_flight && classic && (front==13 || (front==5 && ecm)) && energy &&
            state==APPROACH && !turn && !witch && (age>=16000 || (defensive_role() && score>banked) || (score>banked && (score-banked >= (front==13 && bank>=88 ? (active_role==MERCENARY ? 8u : 6u) : 2u) || bank<80 || (front==13 && (aft<10 || fore<10)))));
 }
 // Keep the escape steering. Fire only through the game's live sight
@@ -700,6 +1025,7 @@ static void counter_fire(void){
     }
 }
 #include "chase.inc"
+#include "engagement.inc"
 static bool defend(void){
 #ifdef WITCH_REPLAY
     if(!deaths)return legacy();
@@ -723,6 +1049,7 @@ static bool defend(void){
     unsigned node=get(0x5add4);
     bool locked=node>=0x6a000&&node<=0x7fff4&&!(node&3)&&get(node+8)==contact;
     int lead[2]={0};
+    if(front==13 && master_flight && classic && !witch && manoeuvre69(a,b,c,locked))return true;
     bool matched=pace(contact,a,b,c,locked,lead);
 #ifdef TRACE_ELITE_STORES
     if(!invalid && (!turn || inbound_fight()) && !witch && c>0 && c<5500){
@@ -760,10 +1087,10 @@ static bool defend(void){
     int gate=matched?c/48+9:c/fire_divisor()+23;
     if(selective && gate>c/32+14)gate=c/32+14;
     // At long range only fire with the game's current sight confirmation.
-    if(master_flight && classic && front==13 && ecm && energy && !witch &&
+    if(master_flight && classic && front==13 && energy && !witch &&
        (!turn || inbound_fight()) && c>=4000)gate=0;
     if(c>0 && (locked||mag(a)+mag(b)<gate) && !held){
-        tap(112,burst,0);shots++;
+        tap(112,burst,0);shots++;if(fight.id==contact && held==112)fight.bursts++;
 #ifdef TRACE_ELITE_STORES
         fprintf(stderr,"TRIGGER %u %u %u %d %d %d %d %u\n",frames,shots,contact,c,mag(a)+mag(b),locked,matched,burst);
 #endif
@@ -793,7 +1120,7 @@ static bool defend(void){
 static bool desktop_at(int x,int y){
     int dx=x-hw->x,dy=y-hw->y;
     if(!dx&&!dy)return true;
-    if(hw->mouse(dx>48?48:dx< -48?-48:dx,dy>48?48:dy< -48?-48:dy))delay_frames=5;
+    if(hw->mouse(dx>48?48:dx< -48?-48:dx,dy>48?48:dy< -48?-48:dy))delay_frames=2;
     return false;
 }
 static bool manual_save;
@@ -817,6 +1144,14 @@ static void remember_gear(void){
     saved_lock=gear(10);saved_mission=get(0x5ae18);
 }
 static int saved_system;
+static unsigned saved_cash;
+static bool clean_arrival;
+static void open_checkpoint(void){
+    if(window_open)return;
+    hw->save_window(true);
+    window_open=true;
+    plg_stage();
+}
 static void save_tick(void){
     if((hw->disc_crc!=0x156d7bd6&&hw->elite_build!=0x156d7bd6)||++saving_ticks>1400){stop("Save interrupted");return;}
     if(delay_frames){delay_frames--;return;}
@@ -826,37 +1161,38 @@ static void save_tick(void){
     }
     if(saving_step<9 && hw->mode13){stop("Desktop changed");return;}
     switch(saving_step){
-    case 2:if(desktop_at(1016,72)){tap(113,12,42);saving_step++;}break;
+    case 2:if(desktop_at(1016,72)){tap(113,8,18);saving_step++;}break;
     case 3:if(desktop_at(1016,156))saving_step++;break;
-    case 4:if(desktop_at(1180,156)){delay_frames=60;saving_step++;}break;
+    case 4:if(desktop_at(1180,156)){delay_frames=24;saving_step++;}break;
     case 5:
         // Elite remembers the pathname after a successful Save As or load.
         // Return submits that name. Never retry a slow SD commit by dragging.
         if(hw->save_seq || (resumed_pilot && hw->jameson_file && hw->jameson_reads)){
             if(held)return;
-            hw->save_window(true);
-            tap(71,10,60); // RISC OS Return
+            open_checkpoint();
+            tap(71,6,12); // RISC OS Return
             saving_step=7;
             break;
         }
         if(desktop_at(1140,124)){
-            hw->save_window(true);
+            open_checkpoint();
             if(hw->button(112,true)){held=112;release_in=400;delay_frames=20;saving_step++;}
         }break;
     case 6:if(desktop_at(564,892)&&release()){delay_frames=60;saving_step++;}break;
-    case 7:if(hw->save_seq!=sequence)saving_step++;break;
-    case 8:if(desktop_at(1016,72)){tap(112,5,50);saving_step++;}break;
+    case 7:if(hw->save_seq!=sequence){plg_commit();saving_step++;}break;
+    case 8:if(desktop_at(1016,72)){tap(112,5,18);saving_step++;}break;
     case 9:if(hw->mode13 && result!=waiting){
+        plg_commit();plg_cancel();window_open=false;
         saving_step=0;
         finish_tactic(saved_score,true);
         bank_return(saved_system,saved_score);
+        note_stop(saved_system,saved_cash,clean_arrival);
         if(manual_save){manual_save=false;stop("Saved");}
         else if(saved_score>=9800)stop("Elite achieved");
         else phase(READY,30);
     }break;
     }
 }
-static unsigned saved_cash;
 static unsigned last_save;
 static bool fuel_retry;
 static bool can_retry_fuel(unsigned cargo,unsigned food,unsigned computers){
@@ -870,7 +1206,7 @@ static bool jameson(void){
 static void begin_save(void){
     remember_gear();
     if(invalid){stop("Commander unreadable");return;}
-    manual=false;reason=0;saving_step=1;saving_ticks=0;sequence=hw->save_seq;
+    window_open=false;manual=false;reason=0;saving_step=1;saving_ticks=0;sequence=hw->save_seq;
     tap(12,8,100);
 }
 // On death, let the title reappear, then load the saved commander via Filer.
@@ -893,7 +1229,7 @@ static void recover_tick(void){
     case 10:
         desktop_retry=false;file_x=0;
         if(!hw->mode13||!recognised(hw)){stop("Session lost");return;}
-        if(get(0x651d8)==640 && get(0x653a0)!=6){tap(12,6,short_reload()?42:65);saving_step++;}
+        if(get(0x651d8)==640 && get(0x653a0)!=6){tap(12,6,24);saving_step++;}
         break;
     case 11:
         if(!desktop_retry&&saving_ticks>580&&hw->mode13&&recognised(hw)&&
@@ -919,23 +1255,24 @@ static void recover_tick(void){
             tap(112,2,1);saving_step++;
         }
         break;
-    case 12:tap(112,2,short_reload()?70:110);saving_step++;break;
+    case 12:tap(112,2,24);saving_step++;break;
     case 13:
         if(hw->jameson_reads==launch_reads){
             if(saving_ticks>1100)stop("Load Jameson manually");
             return;
         }
-        if(!hw->mode13 && desktop_at(1016,72)){tap(112,5,short_reload()?60:100);saving_step++;}
+        if(!hw->mode13 && desktop_at(1016,72)){tap(112,5,28);saving_step++;}
         break;
     case 14:
-        if(hw->mode13 && recognised(hw)){tap(112,5,short_reload()?50:75);saving_step++;}
+        if(hw->mode13 && recognised(hw)){tap(112,5,24);saving_step++;}
         break;
     case 15:
         if(loading_jameson){
             if(result==waiting||!instruments||held)return;
             loading_jameson=false;saving_step=0;phase(IDLE,0);
             char reply[4];
-            if(get(0x6534c)==1000 && system_id(0x65258)==1 && score==0)
+            if(get(0x6534c)==1000 && system_id(0x65258)==1 && score==0 &&
+               !a3000_pilotlog_fresh(hw))
                 stop("Confirm Jameson with Start");
             else if(!cmd("start",reply,sizeof reply))stop("Check loaded Jameson");
             return;
@@ -990,7 +1327,7 @@ static bool scan_threats(bool acquire){
                 if(beam_trial() && (v[2]<=0 || mag(v[0])+mag(v[1])>v[2]))range=16000;
 #endif
                 // Prefer a short firing solution when acquiring a new contact.
-                if(master_flight && classic && front==13 && ecm && energy && !turn && !witch && range<10000){
+                if(master_flight && classic && front==13 && energy && !turn && !witch && range<10000){
                     if(v[2]<0)range+=1400;
                     else if(mag(v[0])+mag(v[1])<v[2]/3)range=range*2/3;
                 }
@@ -1133,11 +1470,18 @@ static void fly(const struct machine_hook_io *io){
         return;
     }
     if(state==READY && !session && age<160)return;
+    if(state==READY && resumed_pilot && session==21 && !flight && instruments)
+        plg_load(here,cash,score);
     if(get(0x653a0)==6){
 #ifdef TRACE_ELITE_STORES
         fprintf(stderr,"LOSS %u %u %u\n",frames,crowd,bank);
 #endif
-        deaths++;witch=false;
+        loss_phase=seen_phase?task[seen_phase]:"Unknown";
+        loss_bank=seen_bank;loss_fore=seen_fore;loss_aft=seen_aft;
+        loss_flags=seen_flags;loss_age=elapsed-seen_frame;
+        seen_phase=0;
+        if(pending_stop)profit[pending_stop]=0;
+        end69("Game over");deaths++;witch=false;
         if(boost)boost(false);
         if(a3000_has_audio_mute(hw))hw->audio_mute_ms(0);
         if(!autosave||(!hw->save_seq&&!resumed_pilot)||!saved_cash||retries>=12){stop("Game over");return;}
@@ -1151,6 +1495,16 @@ static void fly(const struct machine_hook_io *io){
     if(departing && (state==HYPER || state==TRANSIT) && flight && here!=arrived){
         if(departure_guard(get(0x653a0)))return;
     }else if(state!=HYPER)departing=yielding_exit=false;
+    // Leave the busy departure axis only after clearing the guarded
+    // corridor, during countdown, when military repairs are needed.
+    if(state==TRANSIT && flight && here!=arrived && !witch && !departing && !yielding_exit &&
+       front==13 && (!ecm||!energy) && exit_ticks<90 && get(0x653a0)==3 && !invalid){
+        int z=(int)get(0x69560+104);
+        if(z>38500 && z<44000 && !invalid){
+            if(!exit_ticks++)exit_turns++;
+            if(!(elapsed%3))hw->mouse(42,55);
+        }
+    }
     bool diverted=state==TRANSIT&&flight&&(get(0x653a0)==4||(witch&&get(0x653a0)==3));
     if(witch&&!diverted){
         if(score>witch_start)witch_gain+=score-witch_start;
@@ -1176,6 +1530,16 @@ static void fly(const struct machine_hook_io *io){
         // Re-engage if fresh damage makes the abandoned target relevant again.
         if(ignored && (fore<old_fore || aft<old_aft || bank<old_bank))ignored=0;
         conserving=bank<(conserving?42:24);
+    }
+    if(flight && (state==APPROACH || state==TRANSIT || state==HYPER) && !invalid){
+        unsigned b=bank,f=fore,a=aft;
+        if(state!=APPROACH&&!diverted){
+            b=get(0x5a93c);f=get(0x5a934);a=get(0x5a938);
+        }
+        if(!invalid && b && b<=255 && f<=255 && a<=255){
+            seen_bank=b;seen_fore=f;seen_aft=a;seen_frame=elapsed;seen_phase=state;
+            seen_flags=(ecm?1:0)|(yielding_exit||lane_side||rear_ship||lane_ship?2:0)|(contact?4:0)|(witch?8:0);
+        }
     }
     if(state==APPROACH && flight && beam_trial() && !invalid){
         observe_group();
@@ -1239,7 +1603,7 @@ static void fly(const struct machine_hook_io *io){
     if(delay_frames){delay_frames--;return;}
     if(diverted){hunt(dest,fuel);return;}
     bool steering=state==APPROACH && (front==4 ?
-        contact && tracking_pulse() && held>=112 : held==112 || ((contact && brake_frames && held==113) || (contact && !turn && !witch && master_flight && classic && front==13 && energy && ecm && held==114)));
+        contact && tracking_pulse() && held>=112 : held==112 || ((contact && brake_frames && held==113) || (contact && !turn && !witch && master_flight && classic && front==13 && energy && held==114)));
     if(held && !steering)return;
     if(state>=READY && state<=LAUNCH && flight){stop("Unexpected launch");return;}
     unsigned cargo=get(0x6539c),food=get(0x65350),computers=get(0x6536c);
@@ -1248,7 +1612,7 @@ static void fly(const struct machine_hook_io *io){
     if(state==BUY && !cargo && fuel==70 && !selected && jameson() && plan_upgrade(cash,here))return;
     if(state==BUY && autosave && legs>last_save && !cargo && fuel==70){
         if(!hw->writable||!jameson()){stop("Check commander");return;}
-        manual_save=false;last_save=legs;saved_cash=cash;saved_system=here;retries=0;begin_save();return;
+        clean_arrival=!retries;manual_save=false;last_save=legs;saved_cash=cash;saved_system=here;retries=0;begin_save();return;
     }
     switch(state){
     case READY:
@@ -1277,7 +1641,10 @@ static void fly(const struct machine_hook_io *io){
             if(cash<1600)trading=true;
             else if(cash>=4000)trading=false;
         }
-        if(target(here)>2||here>2){
+        // Leave enough credits for the equipment and fuel. Use the normal
+        // trade loop only when the commander still needs to raise funds.
+        if(roam70(here)||target(here)>2||here>2||(here==1 && need_shop() &&
+           cash>=((!gear(13)?upgrades[1].cost:0u)+(!gear(8)?upgrades[2].cost:0u)+4100u))){
             phase(CHART,0);tap(6,5,23);break;
         }
         unsigned price=get(0x6551c+(here==1?0:28)),stock=get(0x65560+(here==1?0:28));
@@ -1288,18 +1655,19 @@ static void fly(const struct machine_hook_io *io){
         else {phase(CHART,0);tap(6,5,23);}
         break;}
     case CHART:{
-        int to=target(here);
+        int to=target(here);if(!to){stop("Local chart boundary");break;}
         if(at(160+4*(systems[to].x-systems[here].x),94+2*(systems[to].y-systems[here].y))){
             phase(VERIFY,0);tap(112,5,23);
         }
         break;}
     case VERIFY:
-        if(flight || dest!=target(here) || get(0x65288)>fuel || invalid){
+        if(flight || dest!=target(here) || !chart_ok(here,dest) || get(0x65288)>fuel || invalid){
             // A selection can span several guest frames. Never accept a mismatch.
             if(age<78)break;
             stop("Check chart selection");break;
         }
-        if(here==4&&!route&&front==13&&strategy!=RAID&&active_role==CLASSIC){
+        if(here==4 && need_shop())route=0;
+        if(here==4&&!route&&!need_shop()&&front==13&&strategy!=RAID&&active_role==CLASSIC){
             route=dest;round_start=frames;round_score=score;
         }
         select_tactic(dest,score,retries!=0);
@@ -1314,7 +1682,7 @@ static void fly(const struct machine_hook_io *io){
         }
         phase(LAUNCH,0);tap(8,5,23);break;
     case LAUNCH:
-        if(flight || dest!=arrived || dest!=target(here) || get(0x65288)>fuel || invalid){
+        if(flight || dest!=arrived || dest!=target(here) || !chart_ok(here,dest) || get(0x65288)>fuel || invalid){
             if(age<78)break;
             stop("Check course");break;
         }
@@ -1323,7 +1691,11 @@ static void fly(const struct machine_hook_io *io){
         // Keep the normal recovery timing after a death.
         if(legs==1&&!retries)retry_delay=return_delay;
 #endif
-        begin_departure();phase(HYPER,0);tap(1,5,168+retry_delay);retry_delay=0;break;
+        int roaming=roam70(here);
+        pending_stop=roaming==dest?dest:0;
+        planned_return=pending_stop && eligible_profit(dest);
+        departure_cash=cash;return_from=here;clean_arrival=false;
+        seen_phase=exit_ticks=0;begin_departure();phase(HYPER,0);tap(1,5,168+retry_delay);retry_delay=0;break;
     // Diso to Riedquat leaves 3.6 LY. Recheck the actual chart
     // selection and fuel before using H from the forward view.
     case RETURN_CHART:
@@ -1358,13 +1730,15 @@ static void fly(const struct machine_hook_io *io){
         else if(age>=950 && flight && dest==arrived && (fuel==70||(fuel==36&&dest==6)))tap(65,8,470);
         break;
     case APPROACH:
+        if(!flight)end69("Docked");
         if(!flight && (turn==2 || arrived_during_retreat(here))){legs++;variation=0;phase(READY,65);break;}
         if(!flight||here!=arrived){stop("Lost course");break;}
         if((beam_trial() && retreating() && (elapsed-last_damage>30 || bank<48)) ||
            (homeward() && elapsed-last_damage>45 && held!=112)){
             if(held==112)release();
-            contact=0;
+            end69("Returning");contact=0;
         }else if((combat_window() || (contact && inbound_fight())) && (contact||get(0x5a938)<24||get(0x5a934)<24) && defend()){if(boost)boost(false);break;}
+        end69(turn?"Docking approach":"Contact lost");
         contact=0;intercept_sample.ship=0;pass_ship=0;
         if(strategy==RAID&&front==13&&ecm&&energy&&here==4&&fuel==36&&cash>=1600&&
            !turn&&!held&&age>=1800&&bank>50){
@@ -1379,6 +1753,7 @@ static void fly(const struct machine_hook_io *io){
     }
 }
 #include "docking_music.inc"
+#include "pilotlog.inc"
 static bool same(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static bool cmd(const char *s,char *reply,uint32_t n){
     if(n<3)return false;
@@ -1492,6 +1867,8 @@ static const char *status(void){
     if(master_flight)p=number(append(p,"\"],[\"Rear evasions\",\""),rear_count);
     if(boost)p=append(p,auto_turbo?(boosting()?"\"],[\"Turbo\",\"Active":"\"],[\"Turbo\",\"Armed"):"\"],[\"Turbo\",\"Off");
     p=number(append(p,"\"],[\"Saves\",\""),hw->save_seq);
+    p=append(append(p,"\"],[\"PilotLog\",\""),plg_status);
+    if(plg_confirmed)p=number(append(p," #"),plg_confirmed);
     p=number(append(p,"\"],[\"Shots attempted\",\""),shots);
     p=append(p,"\"]");
     p=number(append(p,",[\"ECM attempts\",\""),ecm_uses);
@@ -1522,9 +1899,9 @@ static const char *status(void){
     p=append(append(p,",[\"Personality\",\""),role_names[active_role]);
     if(active_role!=requested_role)
         p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
-    p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Least recent":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B68.5 pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B68.5 pursuit");
+    p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Chart exploration":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B70.1-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B70.1-log pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Pages seen / retries / missed\",\""),preview_seen);
@@ -1535,6 +1912,31 @@ static const char *status(void){
         if(age)p=number(append(p,"\"],[\"System data seconds left\",\""),age<DATA_FRAMES?(DATA_FRAMES-age+49)/50:0);
     }
     p=visit_fields(p);
+    if(active_role==EXPLORER && return_count){
+        p=number(append(p,"\"],[\"Profit revisits\",\""),return_count);
+        if(last_return)p=append(append(p," last "),systems[last_return].name);
+    }
+    if(repairs69)p=number(append(p,"\"],[\"Equipment replaced\",\""),repairs69);
+    p=number(append(p,"\"],[\"New passes / no-score chases\",\""),attacks69);
+    p=number(append(p," / "),failed69);
+    if(exit_turns)p=number(append(p,"\"],[\"Repair departure turns\",\""),exit_turns);
+    if(loss_phase){
+        p=append(append(p,"\"],[\"Last loss\",\""),loss_phase);
+        p=number(append(p," E"),loss_bank);p=number(append(p," F"),loss_fore);
+        p=number(append(p," R"),loss_aft);p=number(append(p," age "),loss_age);
+        p=append(p,(loss_flags&1)?" ECM":" no ECM");
+        if(loss_flags&2)p=append(p," traffic");
+        if(loss_flags&4)p=append(p," contact");
+        if(loss_flags&8)p=append(p," witch");
+    }
+    if(exit69){
+        p=append(append(p,"\"],[\"Last no-score chase\",\""),exit69);
+        p=number(append(p," after "),last69.start/50);p=append(p," s");
+        p=number(append(p,"\"],[\"Type / speed / range\",\""),last69.kind);
+        p=number(append(p," / "),last69.speed);p=number(append(p," / "),last69.range);
+        p=number(append(p,"\"],[\"Locks / bursts / new passes\",\""),last69.locks);
+        p=number(append(p," / "),last69.bursts);p=number(append(p," / "),last69.passes);
+    }
     p=number(append(p,"\"],[\"Banked score\",\""),banked);
     p=number(append(p,"\"],[\"Session gain\",\""),gain);
     p=number(append(p,"\"],[\"Emulated time\",\""),seconds/3600);
@@ -1586,6 +1988,7 @@ static const char *status(void){
 }
 static bool init(const struct app_api *api){
     if(!init_monitor(api))return false;
+    log_chase=api->log;
     music_clock=api->time_us;
     boost=api->turbo_get?api->turbo_set:0;
     boosting=api->turbo_get;
