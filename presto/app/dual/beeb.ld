@@ -9,6 +9,12 @@ SECTIONS
 {
     .text : {
         KEEP(*(.app_header))
+        *(EXCLUDE_FILE(*libgcc.a: *libm.a: *libc.a:) .text*)
+        /* Arm GNU 14.2 ships libm members in different orders on Darwin and Linux.
+           Keep B94's function addresses identical on both build hosts. */
+        *libm.a:(.text.fmin)
+        *libm.a:(.text.__fpclassifyd)
+        *libm.a:(.text.lround)
         *(.text*)
         *(.time_critical*)
         *(.rodata*)

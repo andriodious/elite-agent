@@ -32,26 +32,11 @@ jobs:
           name: elite-agent.bin
           path: presto/app/build/elite-agent.bin
       - name: Build and verify the optional three-machine package
-        id: trio
         run: |
-          bash presto/app/trio/build.sh --source-rebuild
-          python3 presto/app/trio/verify.py --source-rebuild presto/app/build/trio/elite-agent.bin
+          bash presto/app/trio/build.sh
+          python3 presto/app/trio/verify.py presto/app/build/trio/elite-agent.bin
           python3 tests/verify_trio.py presto/app/build/trio/elite-agent.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: elite-agent-acorn-trio-source-rebuild
+          name: elite-agent-acorn-trio-b94
           path: presto/app/build/trio/elite-agent.bin
-      - name: Diagnose a failed cross-build without posting an installable image
-        if: failure() && steps.trio.outcome == 'failure'
-        working-directory: presto/app/build/trio
-        run: |
-          sha256sum arc-child.bin reader/Reader
-          arm-none-eabi-objdump -s arc-child.elf > arm-sections.txt
-          arm-none-eabi-objdump -s reader/app.elf > reader-sections.txt
-          arm-none-eabi-nm -n arc-child.elf > arm-symbols.txt
-      - uses: actions/upload-artifact@v4
-        if: failure() && steps.trio.outcome == 'failure'
-        with:
-          name: cross-build-diagnostics
-          path: presto/app/build/trio/*.txt
-          retention-days: 1

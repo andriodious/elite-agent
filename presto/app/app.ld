@@ -24,6 +24,11 @@ SECTIONS
        linker script): the agent calls them all through its frame */
     .data : {
         *libgcc.a:(.text*)
+        /* Arm GNU 14.2 ships libm members in different orders on Darwin and Linux.
+           Keep B94's function addresses identical on both build hosts. */
+        *libm.a:(.text.fmin)
+        *libm.a:(.text.__fpclassifyd)
+        *libm.a:(.text.lround)
         *libm.a:(.text*)
         *libc.a:(.text*)
         *(.time_critical*)
