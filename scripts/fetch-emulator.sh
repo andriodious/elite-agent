@@ -18,10 +18,10 @@ if [ "$(git -C "$EMU" rev-parse HEAD 2>/dev/null)" != "$EMU_COMMIT" ]; then
 fi
 mkdir -p "$EMU/roms/mos3.20" "$EMU/discs"
 for r in mos dfs viewsht edit basic4 adfs view terminal; do
-    [ -f "$EMU/roms/mos3.20/$r.rom" ] || curl -fsSL -o "$EMU/roms/mos3.20/$r.rom" \
+    [ -f "$EMU/roms/mos3.20/$r.rom" ] || curl -fsSL --retry 4 --remove-on-error -o "$EMU/roms/mos3.20/$r.rom" \
         "https://raw.githubusercontent.com/scarybeasts/beebjit/master/roms/mos3.20/$r.rom"
 done
-[ -f "$EMU/discs/elite-master-flicker-free-sng47.ssd" ] || curl -fsSL -o "$EMU/discs/elite-master-flicker-free-sng47.ssd" \
+[ -f "$EMU/discs/elite-master-flicker-free-sng47.ssd" ] || curl -fsSL --retry 4 --remove-on-error -o "$EMU/discs/elite-master-flicker-free-sng47.ssd" \
     https://elite.bbcelite.com/versions/flicker_free_elite/elite-master-flicker-free-sng47.ssd
 [ -f "$EMU/discs/elite-disc-flicker-free-sth.ssd" ] || sh "$EMU/scripts/fetch-elite.sh" >/dev/null
 echo "rp2350-bbc-micro $(git -C "$EMU" rev-parse --short HEAD), its ROMs and both Elites: ready"
