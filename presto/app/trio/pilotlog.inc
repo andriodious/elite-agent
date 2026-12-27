@@ -12,6 +12,22 @@ static uint32_t plg_epoch,plg_ticket,plg_confirmed;
 static bool plg_read,plg_enabled,plg_pending;
 static const char *plg_status="Waiting";
 
+// CPR1 occupies bytes 0..79. EXP1 means the one-time switch has already
+// happened. A later pilot style selected by the user survives a restart.
+enum { EXP_OFFSET=80 };
+_Static_assert(sizeof plg.spare>=EXP_OFFSET+4,"exploration marker");
+static bool explored_before(const Log *l){
+    const U8 *p=l->spare+EXP_OFFSET;
+    return p[0]=='E' && p[1]=='X' && p[2]=='P' && p[3]=='1';
+}
+static void stage_exploration(Log *l){
+    if(l->points<ELITE_POINTS || current_chart!=1)return;
+    if(!elite_handled)l->role=EXPLORER;
+    U8 *p=l->spare+EXP_OFFSET;
+    if(!p[0] && !p[1] && !p[2] && !p[3]){
+        p[0]='E';p[1]='X';p[2]='P';p[3]='1';
+    }
+}
 static void plg_disable(const char *why){
     plg_enabled=plg_pending=false;
     plg_status=why;
@@ -59,6 +75,13 @@ static void plg_load(unsigned here,unsigned credits,unsigned points){
     }
     for(unsigned i=0;i<sizeof profit/sizeof *profit;i++)profit[i]=plg.profit[i];
     combat_load(&plg);
+    for(unsigned id=1;id<=CHART_SIZE;id++)
+        if(plg.visited[(id-1)/8] & (1u<<((id-1)%8)))remember_stop(id);
+    if(points>=ELITE_POINTS && explored_before(&plg)){
+        elite_handled=true;
+        apply_role();
+    }
+    confirmed_stop(here,points);
     plg_confirmed=plg.seq;plg_enabled=true;plg_status="Loaded";
 }
 
@@ -113,6 +136,7 @@ static void plg_stage(void){
     }
     l->preferences=1;l->role=requested_role;l->fast=fast_approach;l->quick=quick;
     l->tune=dock_tune;l->volume=music_volume;l->boost=auto_turbo;
+    stage_exploration(l);
     combat_stage(l);
     l->crc=digest32(l,offsetof(Log,crc));
     if(!valid(l) || fs->WriteLocalFile(A3000_FILE_PILOTLOG,plg_epoch,sequence,

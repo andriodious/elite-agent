@@ -25,7 +25,7 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def child(directory, model, base, version):
+def child(directory, model, base, version, trio=False):
     part = directory / 'elite-agent'
     image = part.with_suffix('.bin').read_bytes()
     check(image[:12] == struct.pack('<4sHHI', b'BAPP', 2, HEADER, model), 'wrong child header')
@@ -48,7 +48,7 @@ def child(directory, model, base, version):
     functions = ('elite_boot_image', 'elite_init', 'elite_frame', 'elite_command', 'elite_program_json')
     for i, name in enumerate(functions):
         pointer = word(image, 128 + 4 * i)
-        if i == 0 and model == 1:
+        if i == 0 and model == 1 and not trio:
             check(pointer == 0, 'unexpected Model B splash')
         else:
             check(pointer == (addr[name] | 1) and base + HEADER <= addr[name] < layout[0],
@@ -56,11 +56,11 @@ def child(directory, model, base, version):
     return image
 
 
-def main(directory, version):
+def main(directory, version, trio=False):
     package = bytearray(ALIGN)
     for model, name in [(3, 'master'), (1, 'beeb')]:
         package.extend(b'\xff' * (-len(package) % ALIGN))
-        image = child(directory / name, model, SLOT + len(package), version)
+        image = child(directory / name, model, SLOT + len(package), version, trio)
         if model == 3:
             package[12:60] = image[12:60]
         else:
@@ -70,10 +70,13 @@ def main(directory, version):
     struct.pack_into('<4sHHI', package, 0, b'BAPP', 2, HEADER, PAIR)
     struct.pack_into('<I', package, 60, len(package))
     struct.pack_into('<I', package, 64, crc(package))
-    output = directory / 'elite-agent.bin'
+    # The trio's BBC prefix references external artwork. Never offer it as a plugin.
+    output = directory / ('bbc-prefix.raw' if trio else 'elite-agent.bin')
     output.write_bytes(package)
     print(f'{output} ({len(package)} bytes, CRC {word(package, 64):08x})')
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]), sys.argv[2])
+    if sys.argv[3:] not in ([], ['--trio']):
+        sys.exit('usage: pair.py DIRECTORY VERSION [--trio]')
+    main(Path(sys.argv[1]), sys.argv[2], bool(sys.argv[3:]))

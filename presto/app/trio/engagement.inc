@@ -19,8 +19,10 @@ static unsigned distance69(unsigned n){
     }
     return r;
 }
+static void win80(void);
 static void end69(const char *why){
     if(!fight.id)return;
+    win80();
     unsigned duration=elapsed-fight.start;
     if(score==fight.points && duration>=50){
         failed69++;

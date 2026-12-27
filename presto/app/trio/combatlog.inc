@@ -43,7 +43,7 @@ static void combat_stage(Log *l){
     // Leave an unknown future extension untouched.
     if(!combat_header(p))for(unsigned i=0;i<80;i++)if(p[i])return;
     p[0]='C';p[1]='P';p[2]='R';p[3]='1';p[4]=1;
-    p[5]=route && saved_system==route && active_role==requested_role?route:0;
+    p[5]=route && saved_system==route && active_role==l->role?route:0;
     p[6]=active_role;p[7]=NROUTES;
     combat_write(p+8,p[5]?round_score:0);
     combat_write(p+12,p[5]?frames-round_start:0);
