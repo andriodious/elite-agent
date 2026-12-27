@@ -38,5 +38,5 @@ jobs:
           python3 tests/verify_trio.py presto/app/build/trio/elite-agent.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: elite-agent-acorn-trio-b94
+          name: elite-agent-acorn-trio-b96
           path: presto/app/build/trio/elite-agent.bin

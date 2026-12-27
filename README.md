@@ -1,6 +1,6 @@
 # Elite agent
 
-For five-machine Presto firmware, [download B94 Explorer](https://github.com/andriodious/elite-agent/releases/tag/acorn-b94-explorer) or see the [installation and build guide](presto/app/trio/README.md). One optional plugin covers the BBC Master, Model B and Acorn A3000.
+For five-machine Presto firmware, [download B96 Explorer](https://github.com/andriodious/elite-agent/releases/tag/acorn-b96-explorer) or see the [installation and build guide](presto/app/trio/README.md). One optional plugin covers the BBC Master, Model B and Acorn A3000.
 
 For the combined **BBC Master 128 and Model B** plugin on dual-capable Presto firmware,
 see [building and installing the dual BBC package](presto/app/dual/README.md).

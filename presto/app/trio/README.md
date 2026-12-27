@@ -2,11 +2,11 @@
 
 One optional download serves BBC Master, Model B and Acorn A3000 on Pimoroni Presto. The firmware chooses one child at boot. C64 and Spectrum leave the plugin installed and inactive.
 
-[Download B94 Explorer](https://github.com/andriodious/elite-agent/releases/tag/acorn-b94-explorer) · [Flight tests](../../../docs/B94.md)
+[Download B96 Explorer](https://github.com/andriodious/elite-agent/releases/tag/acorn-b96-explorer) · [Chart recovery and flight checks](../../../docs/B96.md) · [Previous B94 release](https://github.com/andriodious/elite-agent/releases/tag/acorn-b94-explorer)
 
-The installable file is **elite-agent.bin** (881,260 bytes). Its SHA-256 is
-`522bb283be99b11271c32a25457657d002799f6634527ba4c6b6236402eafa98`.
-The shared plugin label remains `bbc-auto-20261215`. On A3000 the combat pilot field identifies `Classic B94-log pursuit`, including when the selected personality is Explorer.
+Install **elite-agent.bin** (882,152 bytes). Its SHA-256 is
+`47703004fa2e4cc0e2a46f2a747ce569e8b41c42958252f042297d770c3dd52e`.
+The shared plugin label remains `bbc-auto-20261215`. On the A3000, look for `Classic B96-log pursuit` in the combat pilot field, including when the pilot style is Explorer.
 
 ## Install
 
@@ -14,9 +14,15 @@ The shared plugin label remains `bbc-auto-20261215`. On A3000 the combat pilot f
 2. On an Acorn machine, open **Plugin → Install plugin** in the Presto web interface and select `elite-agent.bin`. On A3000, wait for the desktop and close any menus first. Leave power connected through the progress display and restart. One installation replaces the single shared slot. Use the same panel for removal.
 3. On BBC, load a supported Elite build and allow five seconds for identification and startup. See [BBC compatibility](../dual/README.md). On A3000, use a writable copy of your disc. R52a-HD2 starts the recognised ELITE.ADF automatically even when drive 4 is mounted.
 
-## B94 Explorer on the A3000
+## B96 Explorer on the A3000
 
-B94 combines pitch and roll to track moving opponents and compensates for mouse damping. Classic can carry cargo on existing patrols to fund replacement electronic countermeasures. The directional Interceptor can briefly take over steering when a shield fails.
+If a click selects a neighbouring star on the local chart, Explorer can try once more while docked. It moves the pointer two pixels away from the mistaken selection. It checks the intended destination, coordinates, distance and fuel before departure. A second mismatch leaves the ship docked. The panel reports **Chart retries** after the first retry and **Chart target** while checking a selection or after a chart stop.
+
+A saved B94 commander can resume directly. If you were stopped at **Check chart selection**, verify that the commander is docked and the disc has finished saving before installing. The optional flourishes setting resets to off on restart.
+
+## Flight and combat
+
+The pilot combines pitch and roll to track moving opponents and compensates for mouse damping. Classic can carry cargo on existing patrols to fund replacement electronic countermeasures. The directional Interceptor can briefly take over steering when a shield fails.
 
 On chart one, the first confirmed save at Elite switches Jameson to Explorer. A live score of 9,800 alone leaves the pilot in its current role. Loading a previously saved Elite commander also enables exploration. Once the change has been recorded, the pilot respects subsequent manual style choices. Explorer seeks new systems and can revisit a known one to reach unexplored space.
 
@@ -26,7 +32,7 @@ The pilot returns to F8 to check the destination, intended route and available f
 
 ## A3000 equipment purchases
 
-B94 retains the fix for missed equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
+The pilot checks equipment selections at Leesti and Zaonce. Before confirming a purchase, the pilot checks that Equip Ship is open and that the highlighted row and item details agree. A refused button press or a missed selection that leaves Fuel highlighted can be retried up to twice per order. Once the game input queue accepts confirmation, the pilot checks the installed equipment and the exact change in credits. It stops if the outcome is uncertain.
 
 The BBC pilots continue to wait for a confirmed load before trading or saving. All three machines now share a single copy of the splash artwork.
 
@@ -36,7 +42,7 @@ Run the A3000 regression tests from the repository root without a ROM or disc im
 bash tests/a3000.sh
 ```
 
-## Rebuild and verify
+## Rebuild and verify B96
 
 Use Bash, patch, Python 3, Arm GNU 14.2.rel1 on PATH and Pico SDK 2.2.0 at PICO_SDK_PATH. Run from the repository root.
 
@@ -46,8 +52,8 @@ python3 presto/app/trio/verify.py presto/app/build/trio/elite-agent.bin
 python3 tests/verify_trio.py presto/app/build/trio/elite-agent.bin
 ```
 
-The wrapper links the A3000 child at slot offset `0xa8000` and embeds the PilotLog reader. It then links both BBC children to the shared splash, assembles the complete image and checks its SHA-256 against the hardware-tested checkpoint. Use only the complete file in `presto/app/build/trio/elite-agent.bin`. The intermediate children depend on that layout. Standalone and dual BBC builds retain their own entry points.
+The wrapper links the A3000 child at slot offset `0xa8000` and embeds the PilotLog reader. It then links both BBC children to the shared splash, assembles the complete image and checks its SHA-256 against the hardware-tested B96 build. The complete package is `presto/app/build/trio/elite-agent.bin`. The intermediate children depend on that layout. Standalone and dual BBC builds retain their own entry points.
 
-The linker scripts fix the order of the maths routines because the Arm GNU libraries on Linux and macOS store them in a different order. GitHub Actions checks the complete image against the same SHA-256 as the hardware-tested Mac build. Use the default verifier for downloads. The optional `--source-rebuild` flag allows developers to test modified BBC builds while still checking the exact A3000 digest, headers, CRCs, layout, callbacks and reader manifest. Add `--legacy-b71b` only to check the previous B71b Guard release.
+The linker scripts fix the order of the maths routines because the Arm GNU libraries on Linux and macOS store them in a different order. GitHub Actions checks the complete image against the same SHA-256 as the hardware-tested Mac build. Use the default verifier for B96. For the released B94 download, use `--legacy-b94`. The optional `--source-rebuild` flag allows developers to test modified BBC builds while still checking the exact A3000 digest, headers, CRCs, layout, callbacks and reader manifest. Add `--legacy-b71b` only to check the previous B71b Guard release.
 
 The existing BBC code and splash retain their upstream notices. The A3000 pilot and firmware interface files carry their own notices, including [GPLv3](COPYING). The A3000 child uses the existing Presto splash and synthesises its docking tunes from note data. No ROM, disc image or recorded audio is required for packaging. Keep third-party notices with redistributed components.

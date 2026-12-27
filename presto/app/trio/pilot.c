@@ -439,11 +439,13 @@ static int system_id(unsigned p){
 }
 // Require matching chart coordinates for both ends while docked.
 // 0x6526c/70 selects the cursor. 0x65274/78 is the docked system.
-static bool chart_ok(int here,int dest){
-    if(!here||!dest||here==dest)return false;
+static bool chart_coordinates(int here,int dest){
+    if(!here||!dest)return false;
     return get(0x65274)==4*systems[here].x && get(0x65278)==2*systems[here].y &&
-           get(0x6526c)==4*systems[dest].x && get(0x65270)==2*systems[dest].y &&
-           get(0x65288)>0 && !invalid;
+           get(0x6526c)==4*systems[dest].x && get(0x65270)==2*systems[dest].y && !invalid;
+}
+static bool chart_ok(int here,int dest){
+    return here!=dest && chart_coordinates(here,dest) && get(0x65288)>0 && !invalid;
 }
 // Patrol between Riedquat and one of the three tested destinations.
 // Fall back to trading before the fuel reserve runs out.
@@ -1534,6 +1536,7 @@ static bool final_grace(unsigned flight,int here){
     return turn==2 && !retreat && !rejoining && !dodging && !approach_hit &&
            x>=-500 && x<=500 && y>=-500 && y<=500 && z>=252000;
 }
+#include "chart.inc"
 static void fly(const struct machine_hook_io *io){
     if(held && (!release_in||!--release_in) && !release())return;
     monitor(io);observe();
@@ -1822,32 +1825,30 @@ static void fly(const struct machine_hook_io *io){
                 }
                 break;
             }
-            phase(CHART,0);tap(6,5,23);break;
+            open_chart();break;
         }
         // Leave enough credits for the equipment and fuel. Use the normal
         // trade loop only when the commander still needs to raise funds.
         if(roam70(here)||target(here)>2||here>2||(here==1 && need_shop() &&
            cash>=((!gear(13)?upgrades[1].cost:0u)+(!gear(8)?upgrades[2].cost:0u)+4100u))){
-            phase(CHART,0);tap(6,5,23);break;
+            open_chart();break;
         }
         unsigned price=get(0x6551c+(here==1?0:28)),stock=get(0x65560+(here==1?0:28));
         if(invalid||!price||price>10000){stop("Bad quote");break;}
         if(cargo<20&&stock&&trade83(here,cash,price)){
             if(at(here==1&&!legs&&!resumed_pilot?210:45,here==1?36:92)){if((here==2||legs||resumed_pilot)&&!selected){selected=1;tap(112,4,14);}else tap(114,4,9);}
         }else if(!cargo)stop("Insufficient trading funds");
-        else {phase(CHART,0);tap(6,5,23);}
+        else {open_chart();}
         break;}
-    case CHART:{
-        int to=target(here);if(!to){stop("Local chart boundary");break;}
-        if(at(160+4*(systems[to].x-systems[here].x),94+2*(systems[to].y-systems[here].y))){
-            // Leave the local chart visible before the new-world data page.
-            phase(VERIFY,0);tap(112,5,excursion(here)==to?125:23);
-        }
-        break;}
-    case VERIFY:
-        if(flight || dest!=target(here) || !chart_ok(here,dest) || get(0x65288)>fuel || invalid){
+    case CHART:
+        select_chart(here,target(here),fuel);
+        break;
+    case VERIFY:{
+        unsigned to=target(here);
+        if(flight || !confirmed_course(here,to,dest,fuel)){
             // A selection can span several guest frames. Never accept a mismatch.
             if(age<78)break;
+            if(!flight && retry_chart(here,to,dest,fuel))break;
             stop("Check chart selection");break;
         }
         if(here==4 && need_shop())route=0;
@@ -1867,8 +1868,9 @@ static void fly(const struct machine_hook_io *io){
             break;
         }
         phase(LAUNCH,0);tap(8,5,23);break;
+    }
     case LAUNCH:
-        if(flight || dest!=arrived || dest!=target(here) || !chart_ok(here,dest) || get(0x65288)>fuel || invalid){
+        if(flight || dest!=arrived || !confirmed_course(here,target(here),dest,fuel)){
             if(age<78)break;
             stop("Check course");break;
         }
@@ -1940,6 +1942,11 @@ static void fly(const struct machine_hook_io *io){
 }
 #include "docking_music.inc"
 #include "pilotlog.inc"
+static bool chart_log_matches(unsigned here){
+    const struct a3000_local_files_v1 *fs=a3000_local_files(hw);
+    return fs && fs->mount_epoch==plg_epoch && plg_enabled && !plg_pending &&
+           plg_confirmed && plg_confirmed==plg.seq && plg.system==here && plg.points==banked;
+}
 static bool same(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static bool cmd(const char *s,char *reply,uint32_t n){
     if(n<3)return false;
@@ -2107,8 +2114,8 @@ static const char *status(void){
     if(active_role!=requested_role)
         p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
     p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Chart exploration":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B94-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B94-log pursuit");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B96-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B96-log pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Pages seen / retries / missed\",\""),preview_seen);
@@ -2118,6 +2125,9 @@ static const char *status(void){
         p=append(append(p,"\"],[\"Planned destination\",\""),systems[preview_dest].name);
         if(age)p=number(append(p,"\"],[\"System data seconds left\",\""),age<DATA_FRAMES?(DATA_FRAMES-age+49)/50:0);
     }
+    if(chart_retries)p=number(append(p,"\"],[\"Chart retries\",\""),chart_retries);
+    if(chart_to && (state==VERIFY || (state==HALT && reason && same(reason,"Check chart selection"))))
+        p=append(append(p,"\"],[\"Chart target\",\""),systems[chart_to].name);
     p=visit_fields(p);
     if(active_role==EXPLORER && elite_handled){
         p=number(append(p,"\"],[\"Systems visited\",\""),explored_count);
