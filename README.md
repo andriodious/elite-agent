@@ -1,6 +1,6 @@
 # Elite agent
 
-For five-machine Presto firmware, [download B96 Explorer](https://github.com/andriodious/elite-agent/releases/tag/acorn-b96-explorer) or see the [installation and build guide](presto/app/trio/README.md). One optional plugin covers the BBC Master, Model B and Acorn A3000.
+For five-machine Presto firmware, [download B97 Calm](https://github.com/andriodious/elite-agent/releases/tag/acorn-b97-calm) or see the [installation and build guide](presto/app/trio/README.md). One optional plugin covers the BBC Master, Model B and Acorn A3000. On the A3000, [enable flourishes](docs/B97.md) to see the pilot check passing ships astern and roll after a clean shot.
 
 For the combined **BBC Master 128 and Model B** plugin on dual-capable Presto firmware,
 see [building and installing the dual BBC package](presto/app/dual/README.md).

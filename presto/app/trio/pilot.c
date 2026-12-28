@@ -652,6 +652,8 @@ static bool station_dodge(void){
 }
 #include "alignment.inc"
 #include "follow.inc"
+static bool aligned_jump;
+static void yield_to_guide(void);
 static void guide(void){
     int x=(int)get(0x646f4),y=(int)get(0x646f8),z=(int)get(0x646fc);
     if(invalid||x< -4000000||x>4000000||y< -4000000||y>4000000||z< -4000000||z>4000000){
@@ -793,6 +795,7 @@ static void guide(void){
     }
     int a=axis[0],b=axis[1],c=axis[2];
     bool rolling=mag(a)>c/(turn==2?220:50) && mag(a)>mag(b)/12;
+    if(turn || rolling || mag(b)>c/70)yield_to_guide();
     if(break_roll(a,b,c,rolling)){
         int pitch=c<0?32:mag(b)*165/(c+1)+1;
         hw->mouse(0,(b>=0?1:-1)*(pitch>32?32:pitch));
@@ -805,7 +808,10 @@ static void guide(void){
     }else if(mag(b)>c/(turn==2?300:70)){
         int d=mag(b)>c/3?42:mag(b)*165/(mag(c)+1)+1;
         hw->mouse(0,(b>0?1:-1)*(d>42?42:d));
-    }else if(dist>(short_course?175000:235000) && age>60 && !turn)tap(66,10,49);
+    }else if(dist>(short_course?175000:235000) && age>60 && !turn){
+        aligned_jump=c>0 && mag(a)<=c/70 && mag(b)<=c/70;
+        tap(66,10,49);
+    }
     if(!delay_frames)delay_frames=turn==2?4:11;
 }
 // Check the last attacker against its current target and health. Cached view coordinates can freeze when a
@@ -1757,7 +1763,7 @@ static void fly(const struct machine_hook_io *io){
     }
     // Cruise includes time spent mass locked. Never accelerate final alignment,
     // known hostiles, recent hits, an invalid read or a save transition.
-    if(auto_turbo && boost && !lane_side && !retreat && !rejoining && !lane_ship && !rear_ship && state==APPROACH && flight && here==arrived &&
+    if(auto_turbo && boost && !roll_start && !lane_side && !retreat && !rejoining && !lane_ship && !rear_ship && state==APPROACH && flight && here==arrived &&
        !witch && !contact && (!tracking || elapsed-previous_frame>50) && !conserving && (turn<2 || (int)get(0x646fc)<250000) &&
        ((fore>=26 && aft>=26) || recovery_clear()) && !invalid && (!held||held==66||held==113||held==114))boost(true);
     if(delay_frames){delay_frames--;return;}
@@ -1958,6 +1964,11 @@ static bool cmd(const char *s,char *reply,uint32_t n){
     }
     if(same(s,"show")||same(s,"plain")){
         flourishes=same(s,"show")?3:0;
+        if(!flourishes){
+            // A pending camera must still return forward through check_flank.
+            if(roll_start)finish80(false);
+            clear_awards();
+        }
     }else if(same(s,"tune")){
         if(!a3000_has_notes(hw))return false;
         silence_score();dock_tune=dock_tune==CAUTION?DANUBE:dock_tune==DANUBE?LIGHTS:CAUTION;
@@ -2031,7 +2042,7 @@ static char *number(char *p,unsigned v){
 }
 static const char *status(void){
     char *p=append(report,"{\"title\":\"Elite Agent\",\"fields\":[[\"Pilot\",\"");
-    p=append(p,loading_jameson&&saving_step?"Loading Jameson":saving_step==10?"Game over":saving_step>=11?"Reloading":saving_step?"Saving":reason?reason:witch?"Witchspace":yielding_exit?"Avoiding exit traffic":(state==APPROACH && retreat)?(roll_stall>=8?"Roll recovery":"Going around"):lane_side?"Yielding":roll_start?"Victory roll":sight_ship?"Watching traffic":task[state]);
+    p=append(p,loading_jameson&&saving_step?"Loading Jameson":saving_step==10?"Game over":saving_step>=11?"Reloading":saving_step?"Saving":reason?reason:witch?"Witchspace":yielding_exit?"Avoiding exit traffic":(state==APPROACH && retreat)?(roll_stall>=8?"Roll recovery":"Going around"):lane_side?"Yielding":roll_start?"Victory roll":(sight_ship && glance==3)?"Checking aft":sight_ship?"Watching traffic":task[state]);
     p=append(p,"\"],[\"Legs\",\"");
     p=number(p,legs);
     p=number(append(p,"\"],[\"Traffic yields\",\""),yields);
@@ -2060,8 +2071,9 @@ static const char *status(void){
         p=append(append(p,"\"],[\"Arrival government\",\""),governments[gov[arrived]]);
     }
     if(aborts)p=number(append(p,"\"],[\"Docking aborts\",\""),aborts);
-    if(ship_views || victory_rolls){
-        p=number(append(p,"\"],[\"Passing views / victory rolls\",\""),ship_views);
+    if(aft_views || ship_views || victory_rolls){
+        p=number(append(p,"\"],[\"Cruise rear / side / rolls\",\""),aft_views);
+        p=number(append(p," / "),ship_views);
         p=number(append(p," / "),victory_rolls);
     }
     if(roll_breaks)p=number(append(p,"\"],[\"Roll corrections\",\""),roll_breaks);
@@ -2114,8 +2126,8 @@ static const char *status(void){
     if(active_role!=requested_role)
         p=append(append(p,"\"],[\"Next departure\",\""),role_names[requested_role]);
     p=append(append(p,"\"],[\"Strategy\",\""),active_role==EXPLORER?"Chart exploration":active_role==TRADER?"Lave / Leesti":active_role==MERCENARY?"Hunt":"Efficient");
-    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B96-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
-    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B96-log pursuit");
+    p=append(append(p,"\"],[\"Combat pilot\",\""),pursuit==FOCUS?"Focus":pursuit==LEAD1?"Lead1":pursuit==LEAD?"Lead":pursuit==WIDE?"Wide":pursuit==HUNTER?"Hunter":pursuit==PURSUIT?"Pursuit":marksman?"Marksman":intercept?"Intercept":adaptive?"Adaptive":classic?(guard?"Hybrid":"Classic B97-log pursuit"):guard?"Guard":gunner?"Gunner":neural?"Neural":"Predictive");
+    if(adaptive)p=append(append(p,"\"],[\"Active tactic\",\""),guard?"Hybrid":"Classic B97-log pursuit");
     p=number(append(p,"\"],[\"Diso returns\",\""),returns);
     p=append(append(p,"\"],[\"Approach\",\""),(state==APPROACH?fast_final:fast_approach||strategy==RAID)?"Fast":"Standard");
     p=number(append(p,"\"],[\"Pages seen / retries / missed\",\""),preview_seen);

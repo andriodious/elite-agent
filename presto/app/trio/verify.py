@@ -9,6 +9,9 @@ import zlib
 SLOT = 0x10e00000
 ARC = 0xa8000
 HEADER = 152
+B97 = '12bec221ec2b104e71aa89c33a3d5acd58b36d0edcb57f88e1e35eacab193f5a'
+B97_ARC = '24e92fd82ba67dca9893a53232e597f7fb3ed3ebbb933e16d7ae5939a52b9eb6'
+B97_SIZE = 882768
 B96 = '47703004fa2e4cc0e2a46f2a747ce569e8b41c42958252f042297d770c3dd52e'
 B96_ARC = 'c889108b36c612db714bd85c64a7279f8caa83548bef23d49126eb17ee92e9a7'
 B96_SIZE = 882152
@@ -66,7 +69,7 @@ def check_explorer(data, master, beeb, arc, build):
     require(f'Classic {build}-log pursuit'.encode() in arc and b'Chart exploration' in arc
             and b'Systems visited' in arc and b'Elite achieved' not in arc,
             f'Missing {build} Explorer or unexpected stop on Elite')
-    if build == 'B96':
+    if build != 'B94':
         require(b'Chart retries' in arc and b'Chart target' in arc, 'Missing chart diagnostics')
     bundle = reader_size(arc)
     # Master takes only its measured footprint at the top of SRAM, rounded to 64 bytes.
@@ -99,12 +102,13 @@ def check_explorer(data, master, beeb, arc, build):
     require(data.count(artwork) == 1, 'Expected one shared splash')
 
 
-def verify(data, source_rebuild=False, legacy_b71b=False, *, legacy_b94=False):
-    require(not (legacy_b94 and legacy_b71b), 'Ambiguous archive selection')
+def verify(data, source_rebuild=False, legacy_b71b=False, *, legacy_b94=False, legacy_b96=False):
+    require(sum((legacy_b94, legacy_b71b, legacy_b96)) <= 1, 'Ambiguous archive selection')
     expected, expected_arc, total, beeb_at, arc_at = (
         (B71B, B71B_ARC, 867080, 421888, 0xb7000) if legacy_b71b else
         (B94, B94_ARC, 881260, 0x58000, ARC) if legacy_b94 else
-        (B96, B96_ARC, B96_SIZE, 0x58000, ARC))
+        (B96, B96_ARC, B96_SIZE, 0x58000, ARC) if legacy_b96 else
+        (B97, B97_ARC, B97_SIZE, 0x58000, ARC))
     require(len(data) == total, 'Unexpected package length')
     require(len(image(data, 0, total, 0x105)) == total, 'Incorrect container size')
     master = image(data, 4096, beeb_at, 3)
@@ -112,7 +116,7 @@ def verify(data, source_rebuild=False, legacy_b71b=False, *, legacy_b94=False):
     arc = image(data, arc_at, total, 5)
     require(arc_at + len(arc) == total, 'Unexpected trailing bytes')
     if not legacy_b71b:
-        check_explorer(data, master, beeb, arc, 'B94' if legacy_b94 else 'B96')
+        check_explorer(data, master, beeb, arc, 'B94' if legacy_b94 else 'B96' if legacy_b96 else 'B97')
     require(sha256(arc).hexdigest() == expected_arc, 'Unexpected A3000 payload')
     digest = sha256(data).hexdigest()
     if not source_rebuild:
@@ -126,16 +130,18 @@ if __name__ == '__main__':
     parser.add_argument('--source-rebuild', action='store_true',
                         help='allow host-specific BBC build bytes, retaining the pinned A3000 digest')
     archive = parser.add_mutually_exclusive_group()
+    archive.add_argument('--legacy-b96', action='store_true', help='verify the B96 Explorer release')
     archive.add_argument('--legacy-b94', action='store_true', help='verify the B94 Explorer release')
     archive.add_argument('--legacy-b71b', action='store_true', help='verify the B71b Guard release')
     args = parser.parse_args()
     try:
         digest = verify(args.package.read_bytes(), args.source_rebuild, args.legacy_b71b,
-                        legacy_b94=args.legacy_b94)
+                        legacy_b94=args.legacy_b94, legacy_b96=args.legacy_b96)
     except (OSError, ValueError, struct.error) as exc:
         sys.exit(str(exc))
     print('Package SHA-256', digest)
     print('Verified Master, Model B and A3000 headers and CRCs')
     if not args.legacy_b71b:
-        build, digest = ('B94', B94_ARC) if args.legacy_b94 else ('B96', B96_ARC)
+        build, digest = ('B94', B94_ARC) if args.legacy_b94 else (
+            ('B96', B96_ARC) if args.legacy_b96 else ('B97', B97_ARC))
         print(f'Verified shared splash, PilotLog reader and {build} A3000 SHA-256', digest)

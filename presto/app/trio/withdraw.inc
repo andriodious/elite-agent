@@ -67,15 +67,24 @@ static bool withdrawing(void){
     }
     return true;
 }
+// With displays enabled, reserve the last eighth of the energy bank for
+// a forward escape if both shields are gone. Never change escape steering.
+static bool emergency_forward(void){
+    // At a quarter bank or below, also keep the nose in view for half
+    // a second after a hit. Both shields must be empty in either case.
+    return flourishes && !fore && !aft &&
+        (bank<=13 || (bank<=26 && elapsed-last_damage<25));
+}
 static bool check_flank(bool running){
     if(glance){
         bool passing=sight_ship!=0;
         unsigned actual=get(0x5a910),other=get(0x645d8);
         if(invalid)return true;
         if(!look_retry && actual==glance && other==glance && !look_end){
+            // Keep tactical timing. A quiet cruise look may use twelve more ticks.
             look_end=elapsed+(passing?30:18);
             if(passing){
-                ship_views++;
+                if(glance==3)aft_views++;else ship_views++;
 #ifdef TRACE_ELITE_STORES
                 fprintf(stderr,"VIEW80 %u %u %u %u\n",frames,actual,other,delay_frames);
 #endif
@@ -86,7 +95,7 @@ static bool check_flank(bool running){
             if(delay_frames)delay_frames--;
             return true;
         }
-        if(!look_retry && !passing && running && elapsed-look_start<32 && (!look_end || elapsed<look_end))return true;
+        if(!look_retry && !passing && running && !emergency_forward() && elapsed-look_start<32 && (!look_end || elapsed<look_end))return true;
         if(!held && !actual && !other && look_retry){
             if(passing){
 #ifdef TRACE_ELITE_STORES
@@ -103,7 +112,7 @@ static bool check_flank(bool running){
         if(passing && delay_frames)delay_frames--;
         return true;
     }
-    if(!running || held || invalid || (last_look && elapsed-last_look<95) ||
+    if(!running || emergency_forward() || held || invalid || (last_look && elapsed-last_look<95) ||
        elapsed-run_since>105 || elapsed%4 || get(0x5a910) || get(0x645d8) || invalid)return false;
     unsigned ship=get(0x695f4);
     int v[3];

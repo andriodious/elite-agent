@@ -1,4 +1,4 @@
-"""Exercise the B96 release verifier on private buffers derived from a source build."""
+"""Exercise the B97 release verifier on private buffers derived from a source build."""
 from pathlib import Path
 import struct
 import sys
@@ -26,8 +26,9 @@ def reject(name, data, **archive):
 def check(package):
     data = package.read_bytes()
     verify(data)
-    reject('B96 as B94', data, legacy_b94=True)
-    reject('B96 as B71b', data, legacy_b71b=True)
+    reject('B97 as B96', data, legacy_b96=True)
+    reject('B97 as B94', data, legacy_b94=True)
+    reject('B97 as B71b', data, legacy_b71b=True)
     reject('truncated image', data[:-1])
     reject('unrelated child', data[ARC:])
     reject('extra byte', data + b'\0')
@@ -41,7 +42,7 @@ def check(package):
         ('PilotLog component', ARC, len(data) - ARC - 1024),
         ('PilotLog trailer', ARC, len(data) - ARC - 16),
         ('chart diagnostics', ARC, data.index(b'Chart retries') - ARC),
-        ('B96 identifier', ARC, data.index(b'Classic B96-log pursuit') - ARC),
+        ('B97 identifier', ARC, data.index(b'Classic B97-log pursuit') - ARC),
     ]:
         changed = bytearray(data)
         changed[child + offset] ^= 1

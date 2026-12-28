@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check A3000 controls, equipment and Explorer saves
+      - name: Check A3000 controls, equipment, Explorer saves and flourishes
         run: bash tests/a3000.sh
       - uses: ./.github/actions/arm-deps
       - name: build elite-agent.bin (the link fails if it outgrows the 72 KB app RAM)
@@ -38,5 +38,5 @@ jobs:
           python3 tests/verify_trio.py presto/app/build/trio/elite-agent.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: elite-agent-acorn-trio-b96
+          name: elite-agent-acorn-trio-b97
           path: presto/app/build/trio/elite-agent.bin

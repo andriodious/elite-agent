@@ -5,34 +5,38 @@
 #define SHOW80 0
 #endif
 static unsigned flourishes=SHOW80,ship_views,victory_rolls;
-static unsigned last_win,last_victim,previous_victim,win_pair,last_pack,first_win,traffic_ship,traffic_range,traffic_tick;
+static unsigned last_win,win_score,traffic_ship,traffic_range,traffic_tick,clear_tick;
 static unsigned sight_ship,sight_type,roll_start,quadrant,coast;
 static int axes80[9],prior_c,prior_s;
 static unsigned bad_angle;
-static bool pass_used,roll_used;
+static bool pass_used,roll_used,clean_finish;
+static unsigned traffic_type,traffic_view,aft_views;
+static void clear_awards(void){
+    last_win=win_score=traffic_ship=traffic_tick=clear_tick=0;
+    clean_finish=false;
+}
 static void reset_scene(void){
-    last_win=last_victim=win_pair=last_pack=sight_ship=roll_start=0;
-    first_win=previous_victim=traffic_ship=0;
+    clear_awards();
+    sight_ship=roll_start=0;
     pass_used=roll_used=false;
 }
-// A scoring firing solution against a distinct attacker. Count each fight once,
-// irrespective of the value of the award. Never carry wins across a reload.
+// Keep a productive run safe. Never start a display after an emergency exit.
+// This gate applies only to optional moves. Escape views remain independent.
+static bool low_stakes(void){
+    return !escaped_leg && !retries && score>=banked && score-banked<=2;
+}
 static void win80(void){
-    if(!(flourishes&2) || roll_used || state!=APPROACH || turn || witch ||
-       !fight.locks || !fight.bursts || score<=fight.points || invalid)return;
-    // Three separate scored engagements, with at least two simultaneous
-    // attackers observed during this encounter. A single large award is insufficient.
-    if(!first_win || elapsed-first_win>1200 || fight.id==last_victim || fight.id==previous_victim){
-        first_win=elapsed;
-        previous_victim=win_pair=0;
-    }else{
-        if(previous_victim && last_pack && elapsed-last_pack<=elapsed-first_win+300)win_pair=elapsed;
-        previous_victim=last_victim;
-    }
+    if(!flourishes || pass_used || roll_used || !low_stakes() || state!=APPROACH ||
+       turn || witch || !fight.id || !fight.locks || !fight.bursts ||
+       fight.points<banked || score<=fight.points || invalid)return;
+    // A quick, accurate finish earns a roll even against a lone opponent.
+    // One sight acquisition, one or two bursts, no second pass, at most 3 s.
+    clean_finish=fight.locks==1 && fight.bursts<=2 && !fight.passes &&
+                 elapsed-fight.start<=150;
     last_win=elapsed;
-    last_victim=fight.id;
+    win_score=score;
 #ifdef TRACE_ELITE_STORES
-    fprintf(stderr,"WIN80 %u %u %u %u %u %u\n",frames,fight.id,fight.points,score,win_pair,last_pack);
+    fprintf(stderr,"WIN80 %u %u %u %u %u %u\n",frames,fight.id,fight.points,score,clean_finish,score-banked);
 #endif
 }
 static int dot80(const int *a,const int *b){
@@ -44,7 +48,7 @@ static bool basis80(int *a){
     for(int i=0;i<9;i++)a[i]/=64;
     return true;
 }
-struct Scene80 { unsigned ship,type,view,hostiles,range; bool close; };
+struct Scene80 { unsigned ship,type,view,range; unsigned nearby; };
 // Reject ambiguous object lists. For a glance, project neutral traffic into
 // the ship's physical axes, never into the selected camera's axes.
 static bool survey80(struct Scene80 *s,int *basis){
@@ -58,12 +62,9 @@ static bool survey80(struct Scene80 *s,int *basis){
         if(!type || type>54 || p==0x69560)continue;
         unsigned target=get(p+144),hp=get(p+116),mode=get(p+112);
         if(type==54 && target==0x69560)return false;
-        if(!hp || hp>10000)continue;
-        if(target==0x69560 && mode==1){
-            if(++s->hostiles>=2)return false;
-            continue;
-        }
-        if(!basis)continue;
+        if(hp>10000)return false;
+        if(!hp)continue;
+        if(target==0x69560 && mode==1)return false;
         int d[3];bool far=false;
         for(int j=0;j<3;j++){
             int v=(int)(get(p+72+16*j)-get(0x69560+72+16*j));
@@ -72,24 +73,29 @@ static bool survey80(struct Scene80 *s,int *basis){
         }
         if(far)continue;
         int r=dot80(d,d);
-        if(r<7000*7000)s->close=true;
+        // Reserve extra room ahead of the Cobra for a full turn.
+        if(r<8400*8400)s->nearby++;
         if(r<850*850)return false;
-        if(r>5400*5400 || type>=49 || type==44 || type==47 || mode!=0 ||
+        // Only acquire in the inner region. An identified, departing
+        // ship can stay in view out to the edge of the clear area.
+        if((sight_ship?r>=8400*8400:r>7000*7000) || type>=49 || type==44 || type==47 || mode!=0 ||
            target==0x69560 || (sight_ship && (p!=sight_ship || type!=sight_type)))continue;
         int x=dot80(d,basis),y=mag(dot80(d,basis+3)),z=dot80(d,basis+6);
         int scale=sight_ship?2:3;
-        unsigned cam=mag(x)*2>scale*mag(z) && mag(x)*2>scale*y ? (x<0?1:2) :
-                     -z*2>scale*mag(x) && -z*2>scale*y ? 3:0;
-        if(cam && (!s->ship || (unsigned)r<s->range)){
-            s->type=type;s->view=cam;s->ship=p;s->range=r;
+        // Require a real target in the rear field of view. A small angular
+        // margin on entry stops a passing ship flickering across the edge.
+        if(-z*2<=scale*mag(x) || -z*2<=scale*y)continue;
+        if(!s->ship || (unsigned)r<s->range){
+            s->type=type;s->view=3;s->ship=p;s->range=r;
         }
     }
-    return !node && !invalid && !s->hostiles;
+    return !node && !invalid;
 }
 static bool quiet80(void){
-    return !turn && !braked && !witch && !contact && !brake_frames && !run_since &&
+    return state==APPROACH && !manual && !saving_step && low_stakes() && !turn &&
+        !braked && !witch && !contact && !brake_frames && !run_since &&
         !tail_ship && !retreat && !rejoining && !dodging && !lane_ship && !lane_side &&
-        !rear_ship && !conserving && !invalid && bank>=100 && fore>=26 && aft>=26 &&
+        !rear_ship && !conserving && !invalid && bank>=104 && fore>=26 && aft>=26 &&
         elapsed-last_damage>=200 && age>=250 && age<38000;
 }
 static void finish80(bool done){
@@ -98,6 +104,9 @@ static void finish80(bool done){
     fprintf(stderr,"ROLLEND80 %u %u %u %u\n",frames,elapsed-roll_start,quadrant,done);
 #endif
     roll_start=0;
+}
+static void yield_to_guide(void){
+    if(roll_start)finish80(false);
 }
 static void roll80(const int *m){
     int cs=dot80(axes80,m)+dot80(axes80+3,m+3);
@@ -123,13 +132,13 @@ static void roll80(const int *m){
     if(quadrant==1 && sn<=0 && cs<0)quadrant=2;
     if(quadrant==2 && cs>=0 && sn<0)quadrant=3;
     int dx=58;
-    if(quadrant==3 && cs>0 && sn*2>-cs)dx=20;
+    if(quadrant==3 && cs>0 && sn*2>-cs)dx=14;
     if(quadrant==3 && cs>0 && sn*14>=-cs)dx=0;
     if(!dx){
         if(++coast>=8){finish80(mag(sn)*10<cs);return;}
     }else if(!(dt%2)){
         coast=0;
-        hw->mouse(dx,0);
+        if(!hw->mouse(dx,0)){finish80(false);return;}
     }
 #ifdef TRACE_ELITE_STORES
     fprintf(stderr,"ROLL80 %u %u %d %d %d %d %d\n",frames,dt,cs,sn,forward,err,dx);
@@ -137,31 +146,45 @@ static void roll80(const int *m){
     (void)forward;
 #endif
 }
+// The first traffic scan and the roll cannot be active together.
+// Compare actual attitude across scans, including roll about the nose.
+// Sum the three Q9 axis differences. A 1.5 degree turn is about 360.
+static bool steady_view80(const int *m){
+    int change=0;
+    for(int i=0;i<9;i++){
+        int a=axes80[i]-m[i];
+        change+=a*a;
+    }
+    return change<=360;
+}
 // Called before the existing emergency logic. The camera's forward-return
 // interlock is shared with escape views. Never suspend the pilot for a roll.
 static void scene80(void){
     if(!roll_start && (!flourishes || pass_used || retries || roll_used))return;
-    if(!quiet80()){
-        if(roll_start)finish80(false);
-        if((flourishes&2) && !roll_used && !turn && !invalid && contact && !(age%12)){
-            struct Scene80 scan={0};
-            survey80(&scan,0);
-            if(!invalid && scan.hostiles>=2)last_pack=elapsed;
-        }
-        return;
-    }
-    if(glance || (held && held!=66)){
+    if(!quiet80() || glance || (held && held!=66)){
+        clear_tick=traffic_tick=0;
         if(roll_start)finish80(false);
         return;
     }
-    // The celebration is earned on a productive leg. Preserve the
-    // opening patrol and ignore fresh distractions during a firefight.
-    bool ready=score>=banked+4 && win_pair && last_pack && elapsed-last_pack<2400 &&
-               elapsed-last_win>=200 && elapsed-last_win<800 && !roll_used && (flourishes&2);
-    bool look=(flourishes&1) && !pass_used && !roll_used &&
-        (age>=1800 || (last_win && elapsed-last_win>=300)) && !retries;
+    // The final scoring engagement must still account for the live score.
+    // Wait at most 24 seconds for a safe opening and make one move per leg.
+    unsigned since=elapsed-last_win;
+    bool recent=last_win && score==win_score && score>banked && since<1200;
+    // After a second point, give the scanner ten seconds before
+    // considering a roll. The original 24-second expiry still applies.
+    unsigned settle=score-banked==2?500:200;
+    // If the shot drew return fire, require a fresh ten seconds of
+    // peace before testing alignment again. Keep the original expiry.
+    bool ready=(flourishes&2) && clean_finish && recent && since>=settle &&
+               (elapsed-last_damage>since || elapsed-last_damage>=500);
+    // Check passing traffic only with no outstanding score.
+    // Banked points have priority. A good shot keeps its roll opportunity.
+    bool look=(flourishes&1) && score==banked && age>=600;
     if(!roll_start && !look && !ready)return;
-    if(!roll_start && (held || (delay_frames!=49 && delay_frames!=44)))return;
+    // Sample at J release and one guest motion update later. An odd
+    // delay keeps the next guidance update between roll inputs.
+    if(!roll_start && (held || (delay_frames!=49 && delay_frames!=44 &&
+       !(ready && delay_frames==47))))return;
     int m[9];
     struct Scene80 scan={0};
     if(get(0x5a910) || get(0x645d8) || !basis80(m) || !survey80(&scan,m)){
@@ -169,36 +192,60 @@ static void scene80(void){
         return;
     }
     if(roll_start){
-        if(!(flourishes&2) || scan.close)finish80(false);
+        if(!(flourishes&2) || scan.nearby)finish80(false);
         else roll80(m);
         return;
     }
-    if(ready && !pass_used && !scan.close && !(int)get(0x5a8ec) && !(int)get(0x5a8e4) &&
-       (get(0x5a8f0)&255)==1 && !invalid){
+    // Confirm a settled mouse, clear air and forward cockpit twice, using
+    // two ticks apart. Never stall the navigator.
+    bool settled=ready && aligned_jump && !scan.nearby && !get(0x5a8ec) && !get(0x5a8e4) &&
+                 (get(0x5a8f0)&255)==1 && !invalid;
+#ifdef TRACE_ELITE_STORES
+    if(ready)fprintf(stderr,"QA95 %u %u %u %u %u %u %u\n",frames,delay_frames,aligned_jump,scan.nearby,settled,clear_tick,score-banked);
+#endif
+    if(delay_frames==49)clear_tick=settled?elapsed:0;
+    if(settled && delay_frames==47 && clear_tick && elapsed-clear_tick==2){
+        if(boost)boost(false);
         prior_c=256;prior_s=0;bad_angle=0;
         roll_start=elapsed;roll_used=true;quadrant=coast=0;
         for(int i=0;i<9;i++)axes80[i]=m[i];
 #ifdef TRACE_ELITE_STORES
-        fprintf(stderr,"START80 %u %u %u %u %u %u %u\n",frames,age,elapsed-last_win,elapsed-last_pack,bank,fore,aft);
+        fprintf(stderr,"START80 %u %u %u %u %u %u %u\n",frames,age,elapsed-last_win,score-banked,bank,fore,aft);
 #endif
         roll80(m);
-    }else if(look && scan.ship){
-        // Confirm a receding ship over two samples before leaving the forward view.
-        if(delay_frames==49){
-            traffic_ship=scan.ship;traffic_range=scan.range;traffic_tick=elapsed;
+    }else if(look && delay_frames!=47 && !invalid){
+        // Check one receding neutral ship twice. A second ship cancels the look.
+        // Keep looking ahead until the departing ship has cleared the
+        // inner half of the traffic buffer on both observations.
+        if(scan.nearby!=1 || !scan.ship || scan.view!=3 || scan.range<4200*4200){
+            traffic_tick=0;
             return;
         }
-        if(traffic_ship!=scan.ship || elapsed-traffic_tick!=5 || scan.range<=traffic_range)return;
+        if(delay_frames==49){
+            for(int i=0;i<9;i++)axes80[i]=m[i];
+            traffic_ship=scan.ship;traffic_type=scan.type;traffic_view=scan.view;
+            traffic_range=scan.range;traffic_tick=elapsed;
+            return;
+        }
+        if(!traffic_tick || elapsed-traffic_tick!=5 || traffic_ship!=scan.ship || traffic_type!=scan.type ||
+           traffic_view!=scan.view || scan.range<=traffic_range || !steady_view80(m))return;
+        traffic_range=scan.range;
         pass_used=true;sight_ship=scan.ship;sight_type=scan.type;
-        glance=scan.view;look_start=elapsed;look_retry=look_end=0;
-        camera_key(glance==3?2:glance+2);
+        glance=3;look_start=elapsed;look_retry=look_end=0;
+        if(boost)boost(false);
+        camera_key(2);
 #ifdef TRACE_ELITE_STORES
         fprintf(stderr,"LOOK80 %u %u %u %u %u %u\n",frames,glance,sight_ship,sight_type,delay_frames,scan.range);
 #endif
     }
 }
 static bool watch80(void){
+    if(held && held!=(glance==3?2:glance+2))return false;
     if(!(flourishes&1) || !quiet80() || delay_frames<9 || elapsed-look_start>=37)return false;
     struct Scene80 s={0};int m[9];
-    return basis80(m) && survey80(&s,m) && s.ship && s.view==glance;
+    if(!basis80(m) || !survey80(&s,m))return false;
+    if(score!=banked || !steady_view80(m))return false;
+    if(s.nearby!=1 || !s.ship || s.view!=glance || s.range<traffic_range)return false;
+    traffic_range=s.range;
+    return true;
 }
